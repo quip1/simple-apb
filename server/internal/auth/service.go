@@ -352,7 +352,14 @@ func (s *Service) Refresh(ctx context.Context, refresh, ip string) (*TokenSet, e
 	if sess.RevokedAt != nil || sess.ExpiresAt <= now.UnixMilli() {
 		return nil, ErrSessionInvalid
 	}
-	if sess.RefreshTokenHash != hash { // matched the previous token: reuse
+	if sess.RefreshTokenHash != hash { // matched the previous token
+		next := s.Tokens.NextRefresh(refresh)
+		if HashOpaque(next) == sess.RefreshTokenHash && sess.LastSeenAt <= sess.UpdatedAt {
+			// The reply to the last refresh never reached the device (or two of
+			// its requests raced), and nothing has used the new tokens yet:
+			// hand the same new refresh token over again (ADR-0057).
+			return s.reissue(ctx, sess, next)
+		}
 		if now.Sub(time.UnixMilli(sess.LastSeenAt)) > refreshRaceGrace {
 			_ = store.RevokeSession(ctx, s.DB, sess.ID, "")
 			_ = store.Audit(ctx, s.DB, store.AuditEntry{ActorID: sess.UserID, Action: "session.refresh_reuse_revoked",
@@ -364,10 +371,8 @@ func (s *Service) Refresh(ctx context.Context, refresh, ip string) (*TokenSet, e
 	if err != nil || u.Status == "deleted" || u.Status == "pending" {
 		return nil, ErrSessionInvalid
 	}
-	newRefresh, newHash, err := NewOpaqueToken()
-	if err != nil {
-		return nil, err
-	}
+	newRefresh := s.Tokens.NextRefresh(refresh)
+	newHash := HashOpaque(newRefresh)
 	exp := now.Add(RefreshTTL)
 	ok, err := store.RotateRefresh(ctx, s.DB, sess.ID, hash, newHash, exp.UnixMilli(), ip)
 	if err != nil {
@@ -381,6 +386,21 @@ func (s *Service) Refresh(ctx context.Context, refresh, ip string) (*TokenSet, e
 		return nil, err
 	}
 	return &TokenSet{SessionID: sess.ID, Access: access, AccessExp: accessExp, Refresh: newRefresh, RefreshExp: exp}, nil
+}
+
+// reissue answers a repeated refresh with the session's current refresh token
+// and a fresh access token, changing nothing stored.
+func (s *Service) reissue(ctx context.Context, sess *store.Session, refresh string) (*TokenSet, error) {
+	u, err := store.GetUser(ctx, s.DB, sess.UserID)
+	if err != nil || u.Status == "deleted" || u.Status == "pending" {
+		return nil, ErrSessionInvalid
+	}
+	access, accessExp, err := s.Tokens.IssueAccess(u.ID, sess.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenSet{SessionID: sess.ID, Access: access, AccessExp: accessExp, Refresh: refresh,
+		RefreshExp: time.UnixMilli(sess.ExpiresAt)}, nil
 }
 
 // Logout revokes the caller's session.
@@ -405,8 +425,11 @@ func (s *Service) Authenticate(ctx context.Context, access string) (*Principal, 
 	if u.Status == "pending" || u.Status == "deleted" {
 		return nil, ErrSessionInvalid
 	}
-	if s.now().Sub(time.UnixMilli(sess.LastSeenAt)) > time.Minute {
-		_ = store.TouchSession(ctx, s.DB, sess.ID)
+	// The first use of an access token issued since the last rotation marks
+	// the new tokens as received (see Refresh); after that, once a minute.
+	fresh := c.IssuedAt != nil && c.IssuedAt.Unix() >= sess.UpdatedAt/1000
+	if (fresh && sess.LastSeenAt <= sess.UpdatedAt) || s.now().Sub(time.UnixMilli(sess.LastSeenAt)) > time.Minute {
+		_ = store.TouchSession(ctx, s.DB, sess.ID, sess.UpdatedAt)
 	}
 	return s.principal(ctx, u, sess.ID)
 }

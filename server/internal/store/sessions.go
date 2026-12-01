@@ -23,10 +23,13 @@ type Session struct {
 	LastSeenAt       int64
 	RevokedAt        *int64
 	CreatedAt        int64
+	// UpdatedAt moves only when the refresh token rotates or the session is
+	// revoked, so it is the time of the last rotation of a live session.
+	UpdatedAt int64
 }
 
 const sessionCols = `id, user_id, device_id, device_name, platform, app_version, ip, refresh_token_hash,
-	prev_refresh_hash, expires_at, last_seen_at, revoked_at, created_at`
+	prev_refresh_hash, expires_at, last_seen_at, revoked_at, created_at, updated_at`
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	var (
@@ -35,7 +38,7 @@ func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 		revoked  sql.NullInt64
 	)
 	if err := row.Scan(&s.ID, &s.UserID, &s.DeviceID, &s.DeviceName, &s.Platform, &s.AppVersion, &ip,
-		&s.RefreshTokenHash, &prev, &s.ExpiresAt, &s.LastSeenAt, &revoked, &s.CreatedAt); err != nil {
+		&s.RefreshTokenHash, &prev, &s.ExpiresAt, &s.LastSeenAt, &revoked, &s.CreatedAt, &s.UpdatedAt); err != nil {
 		return nil, notFound(err)
 	}
 	s.IP, s.PrevRefreshHash, s.RevokedAt = ip.String, prev.String, ptr(revoked)
@@ -88,9 +91,10 @@ func RotateRefresh(ctx context.Context, q Querier, id, oldHash, newHash string, 
 	return n == 1, nil
 }
 
-// TouchSession updates last_seen_at.
-func TouchSession(ctx context.Context, q Querier, id string) error {
-	_, err := q.Exec(ctx, `UPDATE sessions SET last_seen_at = ? WHERE id = ?`, NowMS(), id)
+// TouchSession updates last_seen_at, never to a time before the last
+// rotation (so a touch always reads as "used since then").
+func TouchSession(ctx context.Context, q Querier, id string, rotatedAt int64) error {
+	_, err := q.Exec(ctx, `UPDATE sessions SET last_seen_at = ? WHERE id = ?`, max(NowMS(), rotatedAt+1), id)
 	return err
 }
 

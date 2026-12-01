@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -107,6 +108,16 @@ func NewOpaqueToken() (token, hash string, err error) {
 	}
 	token = base64.RawURLEncoding.EncodeToString(b)
 	return token, HashOpaque(token), nil
+}
+
+// NextRefresh is the refresh token that replaces old when it rotates. It is
+// derived, not random, so a device whose refresh reply never arrived can ask
+// again with the old token and get the very same new one (ADR-0057).
+func (t *Tokens) NextRefresh(old string) string {
+	m := hmac.New(sha256.New, t.key)
+	m.Write([]byte("simpleapb refresh rotation/v1"))
+	m.Write([]byte(old))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 // HashOpaque hashes an opaque token for storage/lookup. High-entropy tokens
