@@ -1782,6 +1782,52 @@ that saved it and when, marks places this device hasn't sent yet, and offers **S
 or schema change: it reads `/library` (in progress + finished, sorted by `recent_played`), whose
 progress now fills the existing optional `device_name` the same way `/me/progress` does.
 
+## ADR-0057 — A lost refresh reply doesn't sign you out, and a sign-out keeps your places
+
+**Context.** Refresh tokens rotate, and sending an already-rotated token was treated as theft:
+outside a 30-second window it revoked the session. But a phone can lose the reply to a refresh
+(the connection drops, the app is killed, an update restarts it) after the server has rotated.
+Its next try sends the old token, which is exactly what a thief looks like, so the session ended
+and the phone asked for a full sign-in. Worse, a refused refresh made Android forget the account
+completely: its outbox (places not sent yet), its mirror and its downloads. A place saved while
+the session was dying was deleted with it.
+
+**Decision.**
+- *Server:* the new refresh token is derived from the old one (HMAC with the token key) instead
+  of being random, so it can be handed over again without storing it. Sending the previous token
+  while nothing has used the new tokens returns the same new refresh token and a fresh access
+  token, changing nothing stored. "Used" means an access token issued since that rotation was
+  presented: the first such use touches the session at once (`last_seen_at` after `updated_at`,
+  which only moves on rotation or revocation). After that, the old token is a replay as before:
+  outside the race window it revokes the session. No schema change.
+- *Android:* when the server refuses a refresh, the account's tokens go but the account is kept
+  aside (`AccountsState.signedOut`), with its outbox, mirror and downloads. Signing in again as the
+  same user on the same server reuses its id, so the waiting places are sent and shown. Only a
+  deliberate **Sign out** forgets everything.
+
+## ADR-0058 — Earlier places: any wrong move can be undone
+
+**Context.** ADR-0056 and ADR-0057 stop a place from being lost on the way to the server. A
+place can still be *overwritten* by a write that is itself wrong: a mis-tap on the timeline or a
+chapter, a device following another one, a book that ran to the end and started again, a
+conflict answered the wrong way. Latest-wins then spreads the wrong place to every device, and
+there was no way back.
+
+**Decision.** `GET /me/progress/{bookId}/history` lists earlier places, newest first. No new
+table: `progress_events` already logs every accepted write (device, from, to, times), and the
+server derives the places on read (`internal/sync/places.go`). Each stretch of listening on one
+device gives one place, where it ended. A stretch ends when another device writes, after a
+30-minute pause, or at a jump: a move further than 4× speed could explain in the time, or
+backwards by more than a minute. Places held back by a conflict (`progress_conflicts`) are
+added, so the side you didn't pick can still be had. Places within a minute of the current
+one, or of a newer place, and places in the first 10 seconds are left out. Going back is an
+ordinary progress write from the player, so it syncs like any other. Web shows the list on the
+book page and in the player's bookmarks dialog; Android on the book page.
+
+Also closed in the same pass: an Android report made after the account was signed out is
+queued instead of dropped, and **Sign out** pressed while places are still unsent keeps them
+(and the account's id) for the next sign-in, as a server sign-out does (ADR-0057).
+
 ## Open questions for Jacob
 
 | # | Question | Current choice (until answered) |

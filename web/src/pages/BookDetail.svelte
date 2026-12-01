@@ -10,6 +10,7 @@
   import Button from "../components/Button.svelte";
   import ChapterList from "../components/ChapterList.svelte";
   import CollectionPicker from "../components/CollectionPicker.svelte";
+  import EarlierPlaces from "../components/EarlierPlaces.svelte";
   import Cover from "../components/Cover.svelte";
   import Dialog from "../components/Dialog.svelte";
   import MetadataDialog from "../components/MetadataDialog.svelte";
@@ -270,6 +271,11 @@
       <section aria-labelledby="bookmarks">
         <h2 id="bookmarks">{t("bookmarks.title")}</h2>
         <Bookmarks bookId={book.id} onjump={jump} />
+      </section>
+
+      <section aria-labelledby="earlier">
+        <h2 id="earlier">{t("earlier.title")}</h2>
+        <EarlierPlaces bookId={book.id} onjump={jump} />
       </section>
 
       <section aria-labelledby="reviews">

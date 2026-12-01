@@ -83,6 +83,7 @@ REST API for Simple APB. All endpoints live under `/api/v1`.
 |---|---|---|---|---|
 | GET | `/me/progress/{bookId}` | My stored progress for a book | yes | 200, 401, 404 |
 | PUT | `/me/progress/{bookId}` | Report playback position | yes | 200, 400, 401, 404, 409 |
+| GET | `/me/progress/{bookId}/history` | Earlier places in a book, to go back to | yes | 200, 401, 404 |
 | GET | `/me/sync` | Everything that changed for me since a cursor | yes | 200, 400, 401, 410 |
 | GET | `/me/bookmarks` | My bookmarks (optionally for one book) | yes | 200, 401 |
 | POST | `/me/bookmarks` | Add a bookmark | yes | 201, 400, 401, 404 |
@@ -635,6 +636,21 @@ Chapter on the global book timeline (across files).
 | `finished` | boolean |  |  |
 | `last_synced_at` | string (date-time) |  | When this device last successfully synced progress for this book. Used to detect writes made in the same offline window. |
 | `resolution` | string |  | Echo a `conflict_id` from a 409 to force this write after the user chose. |
+
+### EarlierPlace
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `position_ms` | integer (int64) | yes |  |
+| `device_id` | string (uuid) | yes |  |
+| `device_name` | string |  |  |
+| `saved_at` | string (date-time) | yes | When the device was last at this place (its clock) |
+
+### PlaceHistory
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `items` | array of `EarlierPlace` | yes |  |
 
 ### ProgressWriteResult
 

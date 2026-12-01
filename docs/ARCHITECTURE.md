@@ -36,7 +36,7 @@
 | Library | `internal/library`, `internal/api/handlers_library.go`, `handlers_master.go` | detection + import, scanner, tus uploads, dedup, distribution, Trash (ADR-0015) |
 | Jobs | `internal/jobs` | persisted queue, retries, periodic jobs (ADR-0016) |
 | Streaming | `internal/stream`, `internal/api/handlers_media.go` | range files, HLS, signed URLs, covers, bandwidth shaper (ADR-0017..0019) |
-| Sync | `internal/sync`, `internal/api/handlers_sync.go`, `ws.go` | progress conflicts, bookmarks, collections, delta sync, `/ws` hints (ADR-0020..0021) |
+| Sync | `internal/sync`, `internal/api/handlers_sync.go`, `ws.go` | progress conflicts, bookmarks, collections, delta sync, `/ws` hints (ADR-0020..0021); earlier places from `progress_events` (`places.go`, ADR-0058) |
 | Operations | `internal/backup`, `internal/push`, `internal/library/scrub.go`, `internal/api/ops.go` | startup check, backups, scrubs, push (ADR-0022..0024) |
 | Crash harness | `cmd/simpleapb/crash_test.go` | SIGKILL durability test (ADR-0025) |
 | Deployment | `server/Dockerfile`, `deploy/docker-compose.yml` | image with ffmpeg + pg_dump 17; compose with ntfy, optional Postgres |

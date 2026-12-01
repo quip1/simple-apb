@@ -5,6 +5,7 @@
   // sleep timer, chapter list, bookmarks and stream quality.
   import Alert from "../components/Alert.svelte";
   import Bookmarks from "../components/Bookmarks.svelte";
+  import EarlierPlaces from "../components/EarlierPlaces.svelte";
   import Button from "../components/Button.svelte";
   import ChapterList from "../components/ChapterList.svelte";
   import Cover from "../components/Cover.svelte";
@@ -207,6 +208,14 @@
       <Bookmarks
         bookId={book.id}
         addAt={() => player.positionMs}
+        onjump={(ms) => {
+          void seekTo(ms);
+          bookmarksOpen = false;
+        }}
+      />
+      <h3>{t("earlier.title")}</h3>
+      <EarlierPlaces
+        bookId={book.id}
         onjump={(ms) => {
           void seekTo(ms);
           bookmarksOpen = false;

@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Earlier places**: a book's page (and the player's bookmarks on the web) lists where your
+  earlier stretches of listening ended, on every device, so a place that jumped somewhere wrong
+  can be put back with one tap. New `GET /me/progress/{bookId}/history` (ADR-0058).
+
+### Fixed
+
+- A phone that lost the reply to a token refresh (dropped connection, app closed or updated at
+  the wrong moment) was signed out on its next try. The server now hands the same new tokens over
+  again until they've been used (ADR-0057).
+- When the server did sign an Android account out, the app deleted the places it hadn't sent yet,
+  and its downloads. They're now kept, and signing in again sends them (ADR-0057).
+- On Android, a place saved after the account was signed out was dropped, and **Sign out**
+  pressed while offline deleted places that hadn't been sent. Both now wait for the next sign-in.
+
 ## [0.6.0] - 2026-11-24
 
 ### Added

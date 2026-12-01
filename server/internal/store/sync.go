@@ -244,6 +244,60 @@ func AddProgressEvent(ctx context.Context, q Querier, userID, bookID, deviceID s
 	return err
 }
 
+// PlaceEvent is one accepted progress write for a book (ADR-0058).
+type PlaceEvent struct {
+	DeviceID           string
+	FromMS, ToMS       int64
+	StartedAt, EndedAt int64
+}
+
+// ListPlaceEvents returns a user's last n writes for a book, oldest first.
+func ListPlaceEvents(ctx context.Context, q Querier, userID, bookID string, n int) ([]PlaceEvent, error) {
+	rows, err := q.Query(ctx, `SELECT device_id, from_ms, to_ms, started_at, ended_at FROM progress_events
+		WHERE user_id = ? AND book_id = ? ORDER BY ended_at DESC, created_at DESC LIMIT ?`, userID, bookID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PlaceEvent
+	for rows.Next() {
+		var e PlaceEvent
+		if err := rows.Scan(&e.DeviceID, &e.FromMS, &e.ToMS, &e.StartedAt, &e.EndedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
+// ListConflictPlaces returns the places a user's devices tried to save for a
+// book but met a conflict, as one-step events at the time they arrived: if
+// the user then picked the other place, this one is still offered back.
+func ListConflictPlaces(ctx context.Context, q Querier, userID, bookID string, n int) ([]PlaceEvent, error) {
+	rows, err := q.Query(ctx, `SELECT incoming_device_id, incoming_position, created_at FROM progress_conflicts
+		WHERE user_id = ? AND book_id = ? ORDER BY created_at DESC LIMIT ?`, userID, bookID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []PlaceEvent
+	for rows.Next() {
+		var e PlaceEvent
+		if err := rows.Scan(&e.DeviceID, &e.ToMS, &e.EndedAt); err != nil {
+			return nil, err
+		}
+		e.FromMS, e.StartedAt = e.ToMS, e.EndedAt
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // CreateConflict records a 409 and returns its id.
 func CreateConflict(ctx context.Context, q Querier, userID, bookID string, serverPos int64, serverDev string, inPos int64, inDev string) (string, error) {
 	id, now := NewID(), NowMS()

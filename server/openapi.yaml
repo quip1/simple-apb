@@ -191,9 +191,11 @@ paths:
       operationId: refreshTokens
       summary: Exchange a refresh token for a new token pair (rotating)
       description: |
-        The old refresh token is invalidated. Reusing an already-rotated refresh
-        token revokes the whole device session (theft detection). Web clients
-        send no body; the refresh cookie is used.
+        The old refresh token is invalidated. Sending it again before the new
+        tokens have been used returns the same new refresh token (the reply to
+        the first refresh may never have arrived). Reusing it after the new
+        tokens are in use revokes the whole device session (theft detection).
+        Web clients send no body; the refresh cookie is used.
       security: []
       requestBody:
         required: false
@@ -603,6 +605,31 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProgressConflict" }
+
+  /me/progress/{bookId}/history:
+    get:
+      tags: [progress]
+      operationId: getPlaceHistory
+      summary: Earlier places in a book, to go back to
+      description: |
+        Built from every write the server accepted for this book. Each stretch
+        of listening on one device ends in one place; a jump (a seek, a
+        follow, a restore, a write from another device) starts a new one.
+        Newest first, at most `limit` (default 20); the current place is left
+        out. Going back to one is an ordinary progress write.
+      parameters:
+        - $ref: "#/components/parameters/BookId"
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Earlier places
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaceHistory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /me/sync:
     get:
@@ -3392,6 +3419,23 @@ components:
         resolution:
           type: string
           description: Echo a `conflict_id` from a 409 to force this write after the user chose.
+
+    EarlierPlace:
+      type: object
+      required: [position_ms, device_id, saved_at]
+      properties:
+        position_ms: { type: integer, format: int64, minimum: 0 }
+        device_id: { type: string, format: uuid }
+        device_name: { type: string }
+        saved_at: { type: string, format: date-time, description: "When the device was last at this place (its clock)" }
+
+    PlaceHistory:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/EarlierPlace" }
 
     ProgressWriteResult:
       type: object

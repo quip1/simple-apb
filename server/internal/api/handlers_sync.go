@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -138,6 +139,61 @@ func (s *Server) PutProgress(ctx context.Context, req PutProgressRequestObject) 
 		return nil, err
 	}
 	return PutProgress200JSONResponse(ProgressWriteResult{Applied: true, Progress: progressFromRow(row)}), nil
+}
+
+// placeEvents: how many recent writes the earlier places are built from.
+const placeEvents = 2000
+
+func (s *Server) GetPlaceHistory(ctx context.Context, req GetPlaceHistoryRequestObject) (GetPlaceHistoryResponseObject, error) {
+	p, err := requireCan(ctx, authz.Read)
+	if err != nil {
+		return nil, err
+	}
+	bookID := req.BookId.String()
+	if _, err := s.visibleOrAdmin(ctx, p, bookID); err != nil {
+		return nil, err
+	}
+	limit := 20
+	if req.Params.Limit != nil {
+		limit = min(max(*req.Params.Limit, 1), 100)
+	}
+	db := s.App().DB
+	var current int64 = -1 << 40 // no stored place: no earlier place is "current"
+	if row, err := store.GetProgress(ctx, db, p.User.ID, bookID); err == nil {
+		current = row.PositionMS
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	events, err := store.ListPlaceEvents(ctx, db, p.User.ID, bookID, placeEvents)
+	if err != nil {
+		return nil, err
+	}
+	held, err := store.ListConflictPlaces(ctx, db, p.User.ID, bookID, 100)
+	if err != nil {
+		return nil, err
+	}
+	events = append(events, held...)
+	sort.SliceStable(events, func(i, j int) bool { return events[i].EndedAt < events[j].EndedAt })
+	steps := make([]appsync.Step, len(events))
+	for i, e := range events {
+		steps[i] = appsync.Step{DeviceID: e.DeviceID, FromMS: e.FromMS, ToMS: e.ToMS,
+			StartedAt: time.UnixMilli(e.StartedAt), EndedAt: time.UnixMilli(e.EndedAt)}
+	}
+	names := map[string]string{}
+	if sessions, err := store.ListUserSessions(ctx, db, p.User.ID); err == nil {
+		for _, sess := range sessions {
+			names[sess.DeviceID] = sess.DeviceName
+		}
+	}
+	items := []EarlierPlace{}
+	for _, pl := range appsync.EarlierPlaces(steps, current, limit) {
+		e := EarlierPlace{PositionMs: pl.PositionMS, DeviceId: uuidOrNil(pl.DeviceID), SavedAt: pl.At.UTC()}
+		if n := names[pl.DeviceID]; n != "" {
+			e.DeviceName = &n
+		}
+		items = append(items, e)
+	}
+	return GetPlaceHistory200JSONResponse(PlaceHistory{Items: items}), nil
 }
 
 func deviceName(ctx context.Context, s *Server, p *auth.Principal, deviceID string) string {

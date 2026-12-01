@@ -1303,5 +1303,9 @@
   "sync.send_now": "Send now",
   "sync.empty": "You haven't started any books yet.",
   "sync.finished": "Finished",
-  "settings.places": "See every book's saved place"
+  "settings.places": "See every book's saved place",
+  "earlier.title": "Earlier places",
+  "earlier.intro": "If your place jumped somewhere wrong, go back to where you were.",
+  "earlier.none": "No earlier places yet.",
+  "earlier.go_back": "Go back to {time}"
 }

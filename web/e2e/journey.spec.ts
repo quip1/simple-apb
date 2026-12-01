@@ -113,4 +113,9 @@ test("sam listens on one device and continues on another", async ({ browser }) =
   await expect(phone.getByRole("link", { name: TITLE, exact: true })).toBeVisible();
   await expect(phone.getByText(/^Saved on /)).toBeVisible();
   await expect(phone.getByText("Every place is saved on the server.")).toBeVisible();
+
+  // The book's page offers earlier places to go back to (ADR-0058).
+  await phone.getByRole("link", { name: TITLE, exact: true }).click();
+  await expect(phone.getByRole("heading", { name: "Earlier places" })).toBeVisible();
+  await expect(phone.getByText("If your place jumped somewhere wrong")).toBeVisible();
 });

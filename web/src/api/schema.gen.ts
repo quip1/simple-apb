@@ -142,9 +142,11 @@ export interface paths {
         put?: never;
         /**
          * Exchange a refresh token for a new token pair (rotating)
-         * @description The old refresh token is invalidated. Reusing an already-rotated refresh
-         *     token revokes the whole device session (theft detection). Web clients
-         *     send no body; the refresh cookie is used.
+         * @description The old refresh token is invalidated. Sending it again before the new
+         *     tokens have been used returns the same new refresh token (the reply to
+         *     the first refresh may never have arrived). Reusing it after the new
+         *     tokens are in use revokes the whole device session (theft detection).
+         *     Web clients send no body; the refresh cookie is used.
          */
         post: operations["refreshTokens"];
         delete?: never;
@@ -487,6 +489,30 @@ export interface paths {
          *     write always wins and is logged.
          */
         put: operations["putProgress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/progress/{bookId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Earlier places in a book, to go back to
+         * @description Built from every write the server accepted for this book. Each stretch
+         *     of listening on one device ends in one place; a jump (a seek, a
+         *     follow, a restore, a write from another device) starts a new one.
+         *     Newest first, at most `limit` (default 20); the current place is left
+         *     out. Going back to one is an ordinary progress write.
+         */
+        get: operations["getPlaceHistory"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2581,6 +2607,21 @@ export interface components {
             /** @description Echo a `conflict_id` from a 409 to force this write after the user chose. */
             resolution?: string;
         };
+        EarlierPlace: {
+            /** Format: int64 */
+            position_ms: number;
+            /** Format: uuid */
+            device_id: string;
+            device_name?: string;
+            /**
+             * Format: date-time
+             * @description When the device was last at this place (its clock)
+             */
+            saved_at: string;
+        };
+        PlaceHistory: {
+            items: components["schemas"]["EarlierPlace"][];
+        };
         ProgressWriteResult: {
             /** @description False when the write was older (by `client_ts`) than the stored record and was ignored. */
             applied: boolean;
@@ -4518,6 +4559,32 @@ export interface operations {
                     "application/json": components["schemas"]["ProgressConflict"];
                 };
             };
+        };
+    };
+    getPlaceHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Earlier places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceHistory"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getSyncDelta: {
