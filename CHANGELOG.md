@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-01
+
 ### Added
 
 - **Earlier places**: a book's page (and the player's bookmarks on the web) lists where your
