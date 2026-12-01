@@ -248,6 +248,18 @@ class SyncEngineTest {
     }
 
     @Test
+    fun signingOutOfflineKeepsTheUnsentPlace() = runBlocking {
+        local.queueProgress(account.id, book1, update(90_000, "2026-11-01T09:00:00Z"))
+        local.queueBookmark(account.id, BookmarkCreate(UUID.fromString(book1), 2_000, UUID.randomUUID(), null, "2026-11-01T09:00:16Z"))
+        assertTrue(engine.hasUnsentPlaces(account.id))
+        engine.forgetAllButPlaces(account.id)
+        val left = db.dao().outbox(account.id)
+        assertEquals(listOf("progress:$book1"), left.map { it.key })
+        engine.forget(account.id)
+        assertFalse(engine.hasUnsentPlaces(account.id))
+    }
+
+    @Test
     fun offlineLeavesTheOutboxAlone() = runBlocking {
         local.queueProgress(account.id, book1, update(1_000, "2026-11-01T09:00:00Z"))
         server.close() // nothing listening any more

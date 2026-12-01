@@ -64,10 +64,11 @@ constructor(
             apis.sessionEvents.collect { e ->
                 if (e is SessionEvent.SignedOut) {
                     val acc = store.current().accounts.firstOrNull { it.id == e.accountId }
+                    // Keep its unsent places and downloads: signing in again
+                    // picks them up (ADR-0057). Only "Sign out" forgets them.
                     player.closeAccount(e.accountId)
                     apis.forget(e.accountId)
-                    store.remove(e.accountId)
-                    sync.forget(e.accountId)
+                    store.signedOut(e.accountId)
                     _signedOut.value = acc?.serverName
                 }
             }
@@ -152,7 +153,9 @@ constructor(
         sync.sync(account) // send queued progress first, if the server is reachable
         push.unregister(account)
         player.closeAccount(account.id)
-        auth.signOut(account)
-        sync.forget(account.id)
+        // Offline, say: places that didn't get through wait for the next sign-in.
+        val unsent = sync.hasUnsentPlaces(account.id)
+        auth.signOut(account, keepId = unsent)
+        if (unsent) sync.forgetAllButPlaces(account.id) else sync.forget(account.id)
     }
 }

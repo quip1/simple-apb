@@ -189,4 +189,22 @@ class SessionTest {
         assertTrue(call { apis.forAccount(acc).me.getMe() } is Outcome.Failed)
         assertEquals(SessionEvent.SignedOut(acc.id), got.await())
     }
+
+    @Test
+    fun signingBackInAfterTheServerSignedYouOutKeepsTheAccountId() = runBlocking {
+        val acc = store.add(Account("a1", base(), "Test", "u1", "sam", "Sam", "user"), Tokens("a", 0, "r", 0))
+        store.signedOut(acc.id)
+        assertNull(store.current().active)
+        assertNull(store.tokens(acc.id))
+        // Sign-in makes a fresh id; the store hands back the old one, so the
+        // places still waiting to be sent under it go out (ADR-0057).
+        val again = store.add(Account("fresh", base(), "Test", "u1", "sam", "Sam", "user"), Tokens("b", 0, "s", 0))
+        assertEquals(acc.id, again.id)
+        assertEquals(acc.id, store.current().activeId)
+        assertTrue(store.current().signedOut.isEmpty())
+        // A deliberate sign-out forgets the account for good.
+        store.remove(acc.id)
+        val other = store.add(Account("new", base(), "Test", "u1", "sam", "Sam", "user"), Tokens("c", 0, "t", 0))
+        assertEquals("new", other.id)
+    }
 }

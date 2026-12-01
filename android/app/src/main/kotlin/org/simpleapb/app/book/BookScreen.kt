@@ -230,6 +230,29 @@ fun BookScreen(
             }
         }
 
+        SectionTitle(stringResource(UiR.string.earlier_title))
+        Text(stringResource(UiR.string.earlier_intro), style = MaterialTheme.typography.bodySmall)
+        if (s.earlier.isEmpty()) Text(stringResource(UiR.string.earlier_none))
+        s.earlier.forEach { p ->
+            val time = clock(p.positionMs)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = TouchTarget)
+                    .clickable(role = Role.Button, onClickLabel = stringResource(UiR.string.earlier_go_back, time)) {
+                        vm.playFrom(p.positionMs)
+                        onPlayer()
+                    }.padding(vertical = 8.dp)
+            ) {
+                Text(stringResource(UiR.string.earlier_go_back, time), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    p.deviceName?.let { stringResource(UiR.string.places_saved_on, it, ago(p.savedAt)) }
+                        ?: stringResource(UiR.string.places_saved, ago(p.savedAt)),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+
         Reviews(vm, s, me)
 
         if (s.listeners.isNotEmpty()) Listeners(s.listeners)

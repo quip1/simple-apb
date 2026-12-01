@@ -28,7 +28,16 @@ data class Account(
 )
 
 @Serializable
-data class AccountsState(val accounts: List<Account> = emptyList(), val activeId: String? = null) {
+data class AccountsState(
+    val accounts: List<Account> = emptyList(),
+    val activeId: String? = null,
+    /**
+     * Accounts the server signed out (ADR-0057). Their unsent places and
+     * downloads stay on the phone, and signing in again as the same user
+     * picks them up under the same id.
+     */
+    val signedOut: List<Account> = emptyList()
+) {
     val active: Account? get() = accounts.firstOrNull { it.id == activeId }
 }
 
@@ -61,10 +70,12 @@ class AccountStore(private val store: DataStore<Preferences>, private val box: S
         var saved = account
         store.edit { prefs ->
             val now = prefs[stateKey]?.let { json.decodeFromString<AccountsState>(it) } ?: AccountsState()
-            val existing = now.accounts.firstOrNull { it.serverUrl == account.serverUrl && it.userId == account.userId }
+            val same = { a: Account -> a.serverUrl == account.serverUrl && a.userId == account.userId }
+            val existing = now.accounts.firstOrNull(same) ?: now.signedOut.firstOrNull(same)
             saved = if (existing != null) account.copy(id = existing.id) else account
             val accounts = now.accounts.filterNot { it.id == saved.id } + saved
-            prefs[stateKey] = json.encodeToString(AccountsState.serializer(), AccountsState(accounts, saved.id))
+            prefs[stateKey] =
+                json.encodeToString(AccountsState.serializer(), AccountsState(accounts, saved.id, now.signedOut.filterNot { it.id == saved.id }))
             prefs[tokensKey(saved.id)] = seal(tokens)
         }
         return saved
@@ -73,12 +84,22 @@ class AccountStore(private val store: DataStore<Preferences>, private val box: S
     suspend fun setActive(id: String) = edit { it.copy(activeId = id.takeIf { x -> it.accounts.any { a -> a.id == x } }) }
 
     /** Forgets an account and its tokens; another account becomes active if there is one. */
-    suspend fun remove(id: String) {
+    suspend fun remove(id: String) = drop(id, keep = false)
+
+    /**
+     * The server ended this account's session: drop its tokens but remember
+     * the account, so signing in again reuses its id and its unsent places.
+     */
+    suspend fun signedOut(id: String) = drop(id, keep = true)
+
+    private suspend fun drop(id: String, keep: Boolean) {
         store.edit { prefs ->
             val now = prefs[stateKey]?.let { json.decodeFromString<AccountsState>(it) } ?: AccountsState()
+            val gone = now.accounts.firstOrNull { it.id == id }
             val accounts = now.accounts.filterNot { it.id == id }
             val active = if (now.activeId == id) accounts.lastOrNull()?.id else now.activeId
-            prefs[stateKey] = json.encodeToString(AccountsState.serializer(), AccountsState(accounts, active))
+            val signedOut = now.signedOut.filterNot { it.id == id } + listOfNotNull(gone.takeIf { keep })
+            prefs[stateKey] = json.encodeToString(AccountsState.serializer(), AccountsState(accounts, active, signedOut))
             prefs.remove(tokensKey(id))
         }
     }

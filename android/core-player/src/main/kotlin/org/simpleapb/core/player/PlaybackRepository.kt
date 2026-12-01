@@ -244,7 +244,6 @@ constructor(
             store.saveLocalPosition(b.id, positionMs, System.currentTimeMillis())
             return ReportResult.Ok
         }
-        val account = account(b.accountId) ?: return ReportResult.Failed(ApiFailure("signed_out", "", 401))
         store.saveLocalPosition(b.id, positionMs, System.currentTimeMillis())
         val body =
             ProgressUpdate(
@@ -253,9 +252,15 @@ constructor(
                 clientTs = Instant.now().toString(),
                 speed = Speed.clamp(speed),
                 finished = finished,
-                lastSyncedAt = local.syncedAt(account.id, b.id),
+                lastSyncedAt = local.syncedAt(b.accountId, b.id),
                 resolution = resolution
             )
+        val account = account(b.accountId)
+        if (account == null) {
+            // Signed out under the book: the place waits for the next sign-in (ADR-0057).
+            local.queueProgress(b.accountId, b.id, body)
+            return ReportResult.Failed(ApiFailure("signed_out", "", 401))
+        }
         try {
             engine.wrote()
             val res = apis.forAccount(account).progress.putProgress(UUID.fromString(b.id), body)

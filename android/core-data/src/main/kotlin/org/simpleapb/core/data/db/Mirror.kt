@@ -262,6 +262,23 @@ interface MirrorDao {
     @Query("DELETE FROM downloads WHERE accountId = :a AND bookId = :b")
     suspend fun deleteDownload(a: String, b: String)
 
+    @Query("DELETE FROM outbox WHERE accountId = :a AND kind != 'progress'")
+    suspend fun clearOutboxButPlaces(a: String)
+
+    /** Like [forgetAccount], but places not sent yet stay for the next sign-in (ADR-0057). */
+    @Transaction
+    suspend fun forgetAllButPlaces(a: String) {
+        clearBooks(a)
+        clearDetails(a)
+        clearProgress(a)
+        clearBookmarks(a)
+        clearCollections(a)
+        clearOutboxButPlaces(a)
+        clearConflicts(a)
+        clearSync(a)
+        clearSynced(a)
+    }
+
     // ── an account signed out: forget everything of it ──
     @Transaction
     suspend fun forgetAccount(a: String) {

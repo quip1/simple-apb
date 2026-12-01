@@ -80,11 +80,15 @@ class AuthRepository(private val apis: ApiFactory, private val store: AccountSto
     suspend fun requestAccount(server: ServerInfo, request: SignupRequest): Outcome<Unit> =
         call { apis.anonymous(server.url).auth.signup(request) }.map { }
 
-    /** Signs out on the server (best effort) and forgets the account here. */
-    suspend fun signOut(account: Account) {
+    /**
+     * Signs out on the server (best effort) and forgets the account here.
+     * With [keepId], signing in again as the same user reuses its id, so
+     * places still waiting under it are sent (ADR-0057).
+     */
+    suspend fun signOut(account: Account, keepId: Boolean = false) {
         runCatching { apis.forAccount(account).auth.logout() }
         apis.forget(account.id)
-        store.remove(account.id)
+        if (keepId) store.signedOut(account.id) else store.remove(account.id)
     }
 
     private suspend fun finish(server: ServerInfo, res: Outcome<LoginResponse>): SignInResult {

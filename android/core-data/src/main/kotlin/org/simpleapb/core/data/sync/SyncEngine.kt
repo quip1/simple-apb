@@ -265,6 +265,15 @@ constructor(
         dao.forgetAccount(accountId)
     }
 
+    /** Places saved on this device that the server hasn't got yet. */
+    suspend fun hasUnsentPlaces(accountId: String): Boolean = dao.pendingProgressKeys(accountId).isNotEmpty()
+
+    /** Forgets the account here but keeps its unsent places for the next sign-in (ADR-0057). */
+    suspend fun forgetAllButPlaces(accountId: String) {
+        downloads.removeAll(accountId)
+        dao.forgetAllButPlaces(accountId)
+    }
+
     fun now(): String = Instant.now().toString()
 
     private companion object {

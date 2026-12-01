@@ -20,6 +20,7 @@ import org.simpleapb.api.model.BookDetail
 import org.simpleapb.api.model.Bookmark
 import org.simpleapb.api.model.Collection
 import org.simpleapb.api.model.CollectionCreate
+import org.simpleapb.api.model.EarlierPlace
 import org.simpleapb.api.model.Listener
 import org.simpleapb.api.model.Me
 import org.simpleapb.api.model.RecommendRequest
@@ -54,6 +55,8 @@ data class BookState(
     val busy: Boolean = false,
     val listeners: List<Listener> = emptyList(),
     val bookmarks: List<Bookmark> = emptyList(),
+    /** Where earlier stretches of listening ended, newest first (ADR-0058). */
+    val earlier: List<EarlierPlace> = emptyList(),
     val reviews: ReviewPage? = null,
     val collections: List<Collection>? = null,
     val people: List<UserRef> = emptyList(),
@@ -145,7 +148,8 @@ constructor(
         val listeners = (call { api.social.listListeners(uuid) } as? Outcome.Ok)?.value.orEmpty()
         val marks = (call { api.progress.listBookmarks(uuid) } as? Outcome.Ok)?.value.orEmpty().sortedBy { it.positionMs }
         val reviews = (call { api.social.listReviews(uuid, limit = REVIEW_PAGE) } as? Outcome.Ok)?.value
-        _state.update { it.copy(listeners = listeners, bookmarks = marks, reviews = reviews) }
+        val earlier = (call { api.progress.getPlaceHistory(uuid) } as? Outcome.Ok)?.value?.items.orEmpty()
+        _state.update { it.copy(listeners = listeners, bookmarks = marks, earlier = earlier, reviews = reviews) }
     }
 
     private fun reload() = id?.let { load(it.toString()) }
