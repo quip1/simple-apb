@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,7 +30,6 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import org.simpleapb.app.Preset
-import org.simpleapb.app.local.LocalApp
 import org.simpleapb.app.onboarding.OnboardingViewModel
 import org.simpleapb.app.onboarding.PresetConnectScreen
 import org.simpleapb.app.onboarding.RequestAccountScreen
@@ -84,8 +84,8 @@ fun AppRoot(app: AppViewModel) {
                 val local = localMode ?: return@Box
                 val active = state.active
                 when {
-                    // Files on this device only, until a server is connected.
-                    active == null && local && !adding && Preset.server == null -> LocalApp(app)
+                    // No server: the same app, with the books on this device (ADR-0059).
+                    active == null && local && !adding && Preset.server == null -> key(null) { MainApp(app, null, state.accounts, snackbar) }
                     active == null || adding ->
                         Onboarding(
                             firstAccount = state.accounts.isEmpty() && (!local || Preset.server != null),
@@ -95,7 +95,7 @@ fun AppRoot(app: AppViewModel) {
                             onLocal = { app.useLocal(true) }
                         )
                     tour -> TourScreen(active.serverName, onDone = app::tourDone)
-                    else -> MainApp(app, active, state.accounts, snackbar)
+                    else -> key(active.id) { MainApp(app, active, state.accounts, snackbar) }
                 }
             }
         }

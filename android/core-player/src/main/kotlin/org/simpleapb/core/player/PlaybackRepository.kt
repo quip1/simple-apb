@@ -109,7 +109,50 @@ constructor(
     }
 
     /** When this device last saved its own position for the book (ms), if ever. */
-    suspend fun localSavedAt(bookId: String): Long = store.localPosition(bookId)?.atMs ?: 0
+    suspend fun localSavedAt(bookId: String): Long = own(bookId)?.atMs ?: 0
+
+    /**
+     * This device's own record of the book (ADR-0059). Places saved by
+     * older versions in the playback store move into it the first time.
+     */
+    suspend fun own(bookId: String): LocalPosition? {
+        migratePositions()
+        return local.place(bookId)?.let { LocalPosition(it.positionMs, millis(it.clientTs).takeIf { t -> t > 0 } ?: it.writtenAtMs) }
+    }
+
+    private val migration = Mutex()
+
+    @Volatile private var migrated = false
+
+    private suspend fun migratePositions() {
+        if (migrated) return
+        migration.withLock {
+            if (migrated) return
+            if (!store.positionsMigrated()) {
+                for ((bookId, p) in store.positions()) {
+                    if (local.place(bookId) != null) continue
+                    val owner = if (LocalFolders.isLocal(bookId)) LOCAL_ACCOUNT else local.dao.progressOwner(bookId) ?: ""
+                    val ts = Instant.ofEpochMilli(p.atMs).toString()
+                    // Already reported or queued by the version that saved it: not sent again.
+                    local.writePlace(owner, bookId, p.positionMs, store.speed(bookId) ?: 1f, null, ts, sent = true)
+                }
+                store.setPositionsMigrated()
+            }
+            migrated = true
+        }
+    }
+
+    /** This device's place, saved before any report (ADR-0059). */
+    private suspend fun writeOwn(b: LoadedBook, positionMs: Long, speed: Float, finished: Boolean?, clientTs: String) {
+        migratePositions()
+        local.writePlace(if (b.isLocal) LOCAL_ACCOUNT else b.accountId, b.id, positionMs, Speed.clamp(speed), finished, clientTs)
+    }
+
+    /** Followed another device's newer place: this device is there now, and the server already has it. */
+    suspend fun followed(b: LoadedBook, positionMs: Long, clientTs: String?) {
+        migratePositions()
+        local.writePlace(b.accountId, b.id, positionMs, store.speed(b.id) ?: 1f, null, clientTs ?: Instant.now().toString(), sent = true)
+    }
 
     suspend fun activeAccount(): Account? = accounts.current().active
 
@@ -128,7 +171,7 @@ constructor(
         val settings = store.settings()
         val profile = if (dir != null) null else hlsProfile(settings.quality, metered())
         val timeline = if (profile != null) hlsTimeline(d) else timeline(d)
-        val start = chooseStart(progress, store.localPosition(bookId), timeline.durationMs)
+        val start = chooseStart(progress, own(bookId), timeline.durationMs)
         val speed = store.speed(bookId) ?: progress?.speed ?: settings.defaultSpeed
         val localCover = dir?.let { File(it, DownloadWorker.COVER) }?.takeIf { it.isFile }
         return Outcome.Ok(
@@ -180,7 +223,7 @@ constructor(
                 narrators = "",
                 coverUrl = book.row.coverPath?.let { File(it).toUri().toString() },
                 timeline = timeline,
-                startMs = chooseStart(null, store.localPosition(bookId), timeline.durationMs),
+                startMs = chooseStart(null, own(bookId), timeline.durationMs),
                 speed = Speed.clamp(store.speed(bookId) ?: settings.defaultSpeed)
             )
         )
@@ -229,9 +272,22 @@ constructor(
             ).build()
     }
 
-    /** Remembers the position on this device, whatever happens to the report. */
-    suspend fun saveLocal(bookId: String, positionMs: Long) {
-        store.saveLocalPosition(bookId, positionMs, System.currentTimeMillis())
+    /**
+     * Remembers the position on this device between reports, whatever
+     * happens to them. It doesn't count as unsent: the next report sends
+     * it, and a sync finds it if the app stops first (ADR-0059).
+     */
+    suspend fun saveLocal(b: LoadedBook, positionMs: Long) {
+        migratePositions()
+        local.writePlace(
+            if (b.isLocal) LOCAL_ACCOUNT else b.accountId,
+            b.id,
+            positionMs,
+            Speed.clamp(store.speed(b.id) ?: b.speed),
+            null,
+            Instant.now().toString(),
+            keepSent = true
+        )
     }
 
     /**
@@ -240,16 +296,15 @@ constructor(
      * A report that can't reach the server goes to the outbox (brief §6.8).
      */
     suspend fun report(b: LoadedBook, positionMs: Long, speed: Float, finished: Boolean?, resolution: String?): ReportResult = writes.withLock {
-        if (b.isLocal) {
-            store.saveLocalPosition(b.id, positionMs, System.currentTimeMillis())
-            return ReportResult.Ok
-        }
-        store.saveLocalPosition(b.id, positionMs, System.currentTimeMillis())
+        val clientTs = Instant.now().toString()
+        // The device's own record first: whatever happens next, the place is kept (ADR-0059).
+        writeOwn(b, positionMs, speed, finished, clientTs)
+        if (b.isLocal) return ReportResult.Ok
         val body =
             ProgressUpdate(
                 positionMs = positionMs.coerceAtLeast(0),
                 deviceId = UUID.fromString(accounts.deviceId()),
-                clientTs = Instant.now().toString(),
+                clientTs = clientTs,
                 speed = Speed.clamp(speed),
                 finished = finished,
                 lastSyncedAt = local.syncedAt(b.accountId, b.id),
@@ -266,12 +321,15 @@ constructor(
             val res = apis.forAccount(account).progress.putProgress(UUID.fromString(b.id), body)
             when {
                 res.isSuccessful -> {
+                    local.placeSent(b.id, clientTs)
                     local.markSynced(account.id, b.id)
                     res.body()?.let { local.saveProgress(account.id, listOf(it.progress)) }
                     if (resolution != null) local.clearConflict(account.id, b.id)
                     ReportResult.Ok
                 }
                 res.code() == 409 -> {
+                    // The server has seen it (and lists it among Earlier places); the prompt decides.
+                    local.placeSent(b.id, clientTs)
                     val raw = runCatching { res.errorBody()?.string() }.getOrNull().orEmpty()
                     val c = runCatching { Serializer.kotlinxSerializationJson.decodeFromString(ProgressConflict.serializer(), raw) }.getOrNull()
                     if (c == null) {
@@ -287,7 +345,11 @@ constructor(
                     engine.requestSync()
                     ReportResult.Failed(ApiFailure.from(res))
                 }
-                else -> ReportResult.Failed(ApiFailure.from(res))
+                else -> {
+                    // Refused for good (the book is gone, say): not retried forever.
+                    local.placeSent(b.id, clientTs)
+                    ReportResult.Failed(ApiFailure.from(res))
+                }
             }
         } catch (_: IOException) {
             local.queueProgress(account.id, b.id, body)
@@ -303,14 +365,16 @@ constructor(
     suspend fun setFinished(account: Account, bookId: String, durationMs: Long, speed: Float, finished: Boolean): Outcome<Unit> = writes.withLock {
         val id = runCatching { UUID.fromString(bookId) }.getOrNull() ?: return Outcome.Failed(ApiFailure("not_found", "", 404))
         val pos = if (finished) durationMs.coerceAtLeast(0) else 0L
-        store.saveLocalPosition(bookId, pos, System.currentTimeMillis())
+        val ts = Instant.now().toString()
+        migratePositions()
+        local.writePlace(account.id, bookId, pos, Speed.clamp(speed), finished, ts)
         val device = UUID.fromString(accounts.deviceId())
         val synced = local.syncedAt(account.id, bookId)
 
         fun body(resolution: String?) = ProgressUpdate(
             positionMs = pos,
             deviceId = device,
-            clientTs = Instant.now().toString(),
+            clientTs = ts,
             speed = Speed.clamp(speed),
             finished = finished,
             lastSyncedAt = synced,
@@ -326,6 +390,7 @@ constructor(
                 if (c != null) res = api.putProgress(id, body(c.conflictId))
             }
             if (res.isSuccessful) {
+                local.placeSent(bookId, ts)
                 local.markSynced(account.id, bookId)
                 res.body()?.let { local.saveProgress(account.id, listOf(it.progress)) }
                 local.clearConflict(account.id, bookId)

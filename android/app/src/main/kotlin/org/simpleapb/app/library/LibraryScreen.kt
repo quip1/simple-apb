@@ -70,6 +70,7 @@ import org.simpleapb.app.ui.BookRow
 import org.simpleapb.app.ui.ChoicePicker
 import org.simpleapb.app.ui.ConfirmDialog
 import org.simpleapb.app.ui.Notice
+import org.simpleapb.app.ui.OfflineNotice
 import org.simpleapb.app.ui.Pager
 import org.simpleapb.app.ui.ScreenHeader
 import org.simpleapb.app.ui.SectionTitle
@@ -231,7 +232,8 @@ fun LibraryScreen(
                     }
                 }
                 s.error?.let { Notice(errorText(it)) }
-                if (s.offline) Notice(stringResource(UiR.string.app_offline_notice), error = false)
+                // The offline bar says it when the app knows; this covers the moment before.
+                OfflineNotice(s.offline)
                 if (s.view == LibraryView.BOOKS) BooksHeader(s, vm, onRename = { renaming = true }, onDelete = { deleting = true })
             }
         }

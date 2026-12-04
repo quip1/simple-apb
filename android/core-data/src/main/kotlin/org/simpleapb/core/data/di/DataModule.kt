@@ -23,6 +23,7 @@ import org.simpleapb.core.data.net.AccountCalls
 import org.simpleapb.core.data.net.ApiFactory
 import org.simpleapb.core.data.net.AppInfo
 import org.simpleapb.core.data.net.AppScope
+import org.simpleapb.core.data.net.Reachability
 
 /** Data-layer singletons. The app module provides [AppInfo]. */
 @Module
@@ -42,7 +43,12 @@ object DataModule {
 
     @Provides
     @Singleton
-    fun apiFactory(http: OkHttpClient, store: AccountStore, app: AppInfo): ApiFactory = ApiFactory(http, store, app)
+    fun apiFactory(http: OkHttpClient, store: AccountStore, app: AppInfo, reach: Reachability): ApiFactory = ApiFactory(http, store, app, reach)
+
+    @Provides
+    @Singleton
+    fun reachability(@ApplicationContext context: Context, http: OkHttpClient, @AppScope scope: CoroutineScope): Reachability =
+        Reachability.open(context, http, scope).also { it.watchNetwork(context) }
 
     @Provides
     @Singleton

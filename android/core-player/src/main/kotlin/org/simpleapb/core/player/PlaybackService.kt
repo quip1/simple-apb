@@ -268,7 +268,7 @@ class PlaybackService :
         seekBook(to.coerceIn(0, b.timeline.durationMs))
         // Not a move of this device's own: nothing to report back.
         lastSentMs = to
-        store.saveLocalPosition(b.id, to, System.currentTimeMillis())
+        repo.followed(b, to, p.clientTs)
         publish()
     }
 
@@ -387,7 +387,7 @@ class PlaybackService :
                 lastSavedAt = now
                 val b = book() ?: continue
                 val pos = position()
-                appScope.launch { repo.saveLocal(b.id, pos) }
+                appScope.launch { repo.saveLocal(b, pos) }
             }
         }
     }

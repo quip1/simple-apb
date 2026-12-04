@@ -98,6 +98,9 @@ fun Notice(text: String, error: Boolean = true) {
 @Composable
 fun errorText(failure: ApiFailure): String {
     LocalResources.current // re-read when the configuration changes
+    // Offline (ADR-0059): the bar says why; this says the action needs the server.
+    val connection = LocalConnection.current
+    if (failure == ApiFailure.Offline && connection.offline) return needsServerText(connection)
     return errorMessage(LocalContext.current, failure)
 }
 

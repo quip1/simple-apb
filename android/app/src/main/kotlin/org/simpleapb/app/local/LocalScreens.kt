@@ -67,7 +67,7 @@ import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.simpleapb.api.model.Me
@@ -90,6 +90,7 @@ import org.simpleapb.core.data.local.LocalFolders
 import org.simpleapb.core.data.local.UploadError
 import org.simpleapb.core.data.local.UploadState
 import org.simpleapb.core.data.local.UploadWorker
+import org.simpleapb.core.player.PlaybackRepository
 import org.simpleapb.core.player.PlaybackStore
 import org.simpleapb.core.player.PlayerConnection
 import org.simpleapb.core.ui.LocalEink
@@ -114,8 +115,11 @@ constructor(
     /** How far each book is (0–100), from this device's saved positions. */
     val progress: StateFlow<Map<String, Int>> =
         books
-            .map { list -> list.associate { b -> b.id to percent(store.localPosition(b.id)?.positionMs ?: 0, b.row.durationMs) } }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+            // Re-read as this device's places change (ADR-0059).
+            .combine(dao.placesFlow(PlaybackRepository.LOCAL_ACCOUNT)) { list, places ->
+                val byId = places.associateBy { it.bookId }
+                list.associate { b -> b.id to percent(byId[b.id]?.positionMs ?: store.localPosition(b.id)?.positionMs ?: 0, b.row.durationMs) }
+            }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     fun add(uri: Uri) = viewModelScope.launch { folders.add(uri) }
 

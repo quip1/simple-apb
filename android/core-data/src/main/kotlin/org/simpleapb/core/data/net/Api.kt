@@ -58,7 +58,13 @@ sealed interface SessionEvent {
  * the refresh token (brief §6.6) and retry. A refused refresh signs the
  * account out; a network failure during refresh does not.
  */
-class ApiFactory(private val base: OkHttpClient, private val store: AccountStore, private val app: AppInfo) {
+class ApiFactory(
+    private val base: OkHttpClient,
+    private val store: AccountStore,
+    private val app: AppInfo,
+    /** Offline mode (ADR-0059): sees every signed-in request. */
+    val reach: Reachability? = null
+) {
     private val cache = ConcurrentHashMap<String, Api>()
     private val tokenCache = ConcurrentHashMap<String, Tokens>()
     private val events = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 4)
@@ -95,8 +101,9 @@ class ApiFactory(private val base: OkHttpClient, private val store: AccountStore
      * which the server also serves on the access token (brief §6.9).
      */
     fun http(account: Account): OkHttpClient = clients.getOrPut(account.id) {
-        base
-            .newBuilder()
+        val b = base.newBuilder()
+        reach?.let { b.addInterceptor(it.interceptor(account.id, account.serverUrl)) }
+        b
             .addInterceptor(agent)
             .addInterceptor(BearerInterceptor(account.id))
             .authenticator(Refresher(account))
@@ -108,6 +115,7 @@ class ApiFactory(private val base: OkHttpClient, private val store: AccountStore
         cache.remove(accountId)
         clients.remove(accountId)
         tokenCache.remove(accountId)
+        reach?.forget(accountId)
     }
 
     /** Remembers freshly issued tokens (after sign-in) without a disk read. */

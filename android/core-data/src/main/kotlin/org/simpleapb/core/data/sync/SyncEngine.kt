@@ -30,18 +30,22 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.simpleapb.api.infrastructure.Serializer
 import org.simpleapb.api.model.BookSummary
+import org.simpleapb.api.model.Progress
 import org.simpleapb.api.model.ProgressConflict
+import org.simpleapb.api.model.ProgressUpdate
 import org.simpleapb.api.model.SyncDelta
 import org.simpleapb.api.model.Tombstone
 import org.simpleapb.core.data.account.Account
 import org.simpleapb.core.data.account.AccountStore
 import org.simpleapb.core.data.db.ConflictRow
 import org.simpleapb.core.data.db.OutboxRow
+import org.simpleapb.core.data.db.PlaceRow
 import org.simpleapb.core.data.db.SyncStateRow
 import org.simpleapb.core.data.download.Downloads
 import org.simpleapb.core.data.net.Api
 import org.simpleapb.core.data.net.ApiFactory
 import org.simpleapb.core.data.net.AppScope
+import org.simpleapb.core.data.net.millis
 import retrofit2.Response
 
 /**
@@ -84,6 +88,15 @@ constructor(
 
     @Volatile private var lastOwnWrite = 0L
 
+    init {
+        // A server answering again (or offline mode turned off) sends what waited at once (ADR-0059).
+        apis.reach?.let { reach ->
+            scope.launch {
+                reach.back.collect { id -> accounts.current().accounts.firstOrNull { it.id == id }?.let(::syncSoon) }
+            }
+        }
+    }
+
     /** This device just wrote something: the server's hint about it is an echo. */
     fun wrote() {
         lastOwnWrite = System.currentTimeMillis()
@@ -93,6 +106,8 @@ constructor(
 
     /** Sync every signed-in account; false when some server was out of reach. */
     suspend fun syncAll(): Boolean {
+        // Offline mode: nothing to retry now; turning it off syncs.
+        if (apis.reach?.manual?.value == true) return true
         var ok = true
         for (a in accounts.current().accounts) ok = sync(a) && ok
         return ok
@@ -114,6 +129,7 @@ constructor(
     }
 
     private suspend fun flush(account: Account, api: Api): Boolean {
+        requeueOwnPlaces(account)
         for (row in dao.outbox(account.id)) {
             when (send(account, api, row)) {
                 Sent.DONE -> dao.deleteOutbox(row.seq)
@@ -130,6 +146,56 @@ constructor(
             }
         }
         return true
+    }
+
+    /**
+     * Every place this device has that the server doesn't goes out, even if
+     * its outbox entry was lost (ADR-0059): the device's record is the truth,
+     * the outbox only carries it.
+     */
+    private suspend fun requeueOwnPlaces(account: Account) {
+        val queued = dao.pendingProgressKeys(account.id).toSet()
+        for (p in local.unsentOwnPlaces(account.id)) {
+            if ("progress:${p.bookId}" in queued) continue
+            if (runCatching { UUID.fromString(p.bookId) }.isFailure) continue
+            local.queueProgress(account.id, p.bookId, resend(account, p))
+        }
+    }
+
+    private suspend fun resend(account: Account, p: PlaceRow) = ProgressUpdate(
+        positionMs = p.positionMs,
+        deviceId = UUID.fromString(accounts.deviceId()),
+        clientTs = p.clientTs,
+        speed = p.speed,
+        finished = p.finishedAt != null,
+        lastSyncedAt = local.syncedAt(account.id, p.bookId)
+    )
+
+    /**
+     * The server says it has an older place than one it already took from
+     * this device: it lost it (restored from a backup, say). Send it again.
+     */
+    private suspend fun healLostPlaces(account: Account, incoming: List<Progress>) {
+        for (s in incoming) {
+            val own = local.place(s.bookId.toString())?.takeIf { it.accountId == account.id && it.sentAtMs != null } ?: continue
+            // Saved in the last minute: the player's next report is on its way anyway.
+            if (System.currentTimeMillis() - own.writtenAtMs < HEAL_SETTLE_MS) continue
+            if (millis(own.clientTs) <= millis(s.clientTs) + HEAL_SLACK_MS) continue
+            if (kotlin.math.abs(own.positionMs - s.positionMs) < HEAL_MIN_MS && (own.finishedAt != null) == (s.finishedAt != null)) continue
+            local.placeUnsent(own.bookId)
+        }
+    }
+
+    /** After a full snapshot: a place the server has no record of at all, for a book still in the library, goes again. */
+    private suspend fun healMissingPlaces(account: Account) {
+        val known = dao.allProgress(account.id).map { it.bookId }.toSet()
+        for (own in local.ownPlaces(account.id)) {
+            if (own.sentAtMs == null || own.bookId in known) continue
+            // A book only opened, never listened to, isn't a place to restore.
+            if (own.positionMs <= 0 && own.finishedAt == null) continue
+            if (dao.book(account.id, own.bookId) == null) continue
+            local.placeUnsent(own.bookId)
+        }
     }
 
     private enum class Sent { DONE, RETRY }
@@ -156,12 +222,16 @@ constructor(
                         dao.upsertConflict(row2)
                         _conflicts.tryEmit(row2)
                     }
+                    // The server has seen it (and keeps it among Earlier places); the prompt decides.
+                    local.placeSent(q.bookId, q.update.clientTs)
                     return Sent.DONE
                 }
+                // Signed out on the server for now (a token refresh follows): keep the place.
+                val sent = if (res.code() == 401) Sent.RETRY else outcome(res)
+                if (sent == Sent.DONE) local.placeSent(q.bookId, q.update.clientTs)
                 res.body()?.let { local.saveProgress(account.id, listOf(it.progress), sending = row.seq) }
                 if (res.isSuccessful) local.markSynced(account.id, q.bookId)
-                // Signed out on the server for now (a token refresh follows): keep the place.
-                if (res.code() == 401) Sent.RETRY else outcome(res)
+                sent
             }
             LocalLibrary.KIND_BOOKMARK_CREATE -> {
                 val b = local.decodeBookmark(row.payload) ?: return Sent.DONE
@@ -202,13 +272,28 @@ constructor(
             dao.upsertSyncState(SyncStateRow(account.id, cursor, System.currentTimeMillis()))
             if (!d.hasMore) break
         }
+        if (snapshot) healMissingPlaces(account)
         if (changed) _changes.tryEmit(account.id)
+        // A lost place found on the way goes out now, not at the next sync.
+        if (local.unsentOwnPlaces(account.id).isNotEmpty()) {
+            requeueOwnPlaces(account)
+            return flushOnly(account, api)
+        }
+        return true
+    }
+
+    private suspend fun flushOnly(account: Account, api: Api): Boolean {
+        for (row in dao.outbox(account.id)) {
+            if (row.kind != LocalLibrary.KIND_PROGRESS) continue
+            if (send(account, api, row) == Sent.DONE) dao.deleteOutbox(row.seq) else return false
+        }
         return true
     }
 
     private suspend fun apply(account: Account, d: SyncDelta): Boolean {
         val a = account.id
         local.saveBooks(a, d.library)
+        healLostPlaces(account, d.progress)
         local.saveProgress(a, d.progress)
         local.saveBookmarks(a, d.bookmarks)
         local.saveCollections(a, d.collections)
@@ -220,7 +305,10 @@ constructor(
                     dao.deleteDetail(a, t.id)
                     downloads.remove(a, t.id)
                 }
-                Tombstone.Entity.PROGRESS -> dao.deleteProgress(a, t.id)
+                Tombstone.Entity.PROGRESS -> {
+                    dao.deleteProgress(a, t.id)
+                    dao.deleteSentPlace(t.id)
+                }
                 Tombstone.Entity.BOOKMARK -> dao.deleteBookmark(a, t.id)
                 Tombstone.Entity.COLLECTION -> dao.deleteCollection(a, t.id)
             }
@@ -266,7 +354,8 @@ constructor(
     }
 
     /** Places saved on this device that the server hasn't got yet. */
-    suspend fun hasUnsentPlaces(accountId: String): Boolean = dao.pendingProgressKeys(accountId).isNotEmpty()
+    suspend fun hasUnsentPlaces(accountId: String): Boolean =
+        dao.pendingProgressKeys(accountId).isNotEmpty() || local.unsentOwnPlaces(accountId).isNotEmpty()
 
     /** Forgets the account here but keeps its unsent places for the next sign-in (ADR-0057). */
     suspend fun forgetAllButPlaces(accountId: String) {
@@ -281,6 +370,9 @@ constructor(
         const val MAX_PAGES = 1_000
         const val MAX_ATTEMPTS = 8
         const val ECHO_MS = 1_500L
+        const val HEAL_SLACK_MS = 1_000L
+        const val HEAL_MIN_MS = 2_000L
+        const val HEAL_SETTLE_MS = 60_000L
         const val PERIODIC = "sync-periodic"
         const val ONCE = "sync-now"
     }

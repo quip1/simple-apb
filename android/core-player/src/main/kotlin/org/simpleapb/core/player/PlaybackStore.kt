@@ -4,6 +4,7 @@ package org.simpleapb.core.player
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -71,6 +72,24 @@ class PlaybackStore(private val store: DataStore<Preferences>) {
 
     suspend fun saveLocalPosition(bookId: String, positionMs: Long, atMs: Long) {
         store.edit { it[positionKey(bookId)] = "$positionMs,$atMs" }
+    }
+
+    /** Every position saved here by versions before the device record (ADR-0059), by book. */
+    suspend fun positions(): Map<String, LocalPosition> = store.data
+        .first()
+        .asMap()
+        .mapNotNull { (k, v) ->
+            val id = k.name.removePrefix("pos.").takeIf { k.name.startsWith("pos.") } ?: return@mapNotNull null
+            val (pos, at) = (v as? String)?.split(',')?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 2 } ?: return@mapNotNull null
+            id to LocalPosition(pos, at)
+        }.toMap()
+
+    private val migratedKey = booleanPreferencesKey("positions_migrated")
+
+    suspend fun positionsMigrated(): Boolean = store.data.first()[migratedKey] == true
+
+    suspend fun setPositionsMigrated() {
+        store.edit { it[migratedKey] = true }
     }
 
     suspend fun lastBook(): LastBook? {

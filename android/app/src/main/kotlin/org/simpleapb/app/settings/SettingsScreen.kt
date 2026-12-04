@@ -41,6 +41,7 @@ import org.simpleapb.app.ui.BusyButton
 import org.simpleapb.app.ui.ChoicePicker
 import org.simpleapb.app.ui.FormColumn
 import org.simpleapb.app.ui.Notice
+import org.simpleapb.app.ui.OfflineModeSwitch
 import org.simpleapb.app.ui.RadioGroup
 import org.simpleapb.app.ui.ScreenHeader
 import org.simpleapb.app.ui.Section
@@ -219,6 +220,10 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        Section(stringResource(UiR.string.app_offline_section)) {
+            OfflineModeSwitch()
         }
 
         UpdateSection()

@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -34,6 +37,7 @@ import org.simpleapb.core.data.auth.call
 import org.simpleapb.core.data.download.DownloadState
 import org.simpleapb.core.data.download.Downloads
 import org.simpleapb.core.data.net.ApiFailure
+import org.simpleapb.core.data.net.Reachability
 import org.simpleapb.core.data.sync.LocalLibrary
 import org.simpleapb.core.data.sync.SyncEngine
 
@@ -74,10 +78,18 @@ constructor(
     private val ui: UiSettings,
     private val local: LocalLibrary,
     private val downloads: Downloads,
+    private val reach: Reachability,
     engine: SyncEngine
 ) : ViewModel() {
     init {
         viewModelScope.launch { engine.changes.collect { if (started) reload() } }
+        // Going offline or back online changes what can be shown (ADR-0059).
+        viewModelScope.launch {
+            combine(reach.manual, reach.servers) { _, _ -> session.active()?.let { reach.offline(it.id) } ?: false }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { if (started) reload() }
+        }
     }
 
     private val _state = MutableStateFlow(LibraryState())
@@ -168,6 +180,10 @@ constructor(
         job =
             viewModelScope.launch {
                 val api = session.api() ?: return@launch
+                if (cursor == null && session.active()?.let { reach.offline(it.id) } == true) {
+                    offlineBooks()
+                    return@launch
+                }
                 val s = _state.value
                 val r =
                     call {
@@ -201,12 +217,15 @@ constructor(
             }
     }
 
-    /** Offline: the mirror, filtered and sorted here (the first page only on e-ink). */
+    /**
+     * Offline: the slim library (ADR-0059). The downloaded books, filtered
+     * and sorted here (the first page only on e-ink); books that would
+     * only stream aren't shown, since they can't play.
+     */
     private suspend fun offlineBooks() {
         val account = session.active() ?: return
         val s = _state.value
-        val progress = local.allProgress(account.id)
-        val all = local.books(account.id).map { b -> progress[b.id.toString()]?.let { b.copy(progress = it) } ?: b }
+        val all = downloadedBooks(account.id, downloads, local)
         val books = OfflineFilter.apply(all, s.shelf, s.sort, s.query, s.tag?.id?.toString())
         _state.update {
             it.copy(
@@ -227,13 +246,7 @@ constructor(
         job =
             viewModelScope.launch {
                 val account = session.active() ?: return@launch
-                val rows = downloads.all.first().filter { it.accountId == account.id && it.state == DownloadState.DONE }
-                val progress = local.allProgress(account.id)
-                val books =
-                    rows.mapNotNull { r ->
-                        val b = local.book(account.id, r.bookId) ?: local.detail(account.id, r.bookId)?.summary() ?: return@mapNotNull null
-                        progress[r.bookId]?.let { b.copy(progress = it) } ?: b
-                    }
+                val books = downloadedBooks(account.id, downloads, local)
                 _state.update { it.copy(books = books, nextCursor = null, page = 1, loading = false, loaded = true, error = null, offline = false) }
             }
     }
@@ -352,6 +365,24 @@ fun BookDetail.summary() = BookSummary(
     hidden = hidden,
     removedAt = removedAt
 )
+
+/**
+ * The account's finished downloads as library entries, in download order,
+ * each at its newest place (the server's or this device's). Downloads the
+ * mirror knows nothing about are left out.
+ */
+suspend fun downloadedBooks(accountId: String, downloads: Downloads, local: LocalLibrary): List<BookSummary> {
+    val progress = local.allProgress(accountId)
+    return downloads.all
+        .first()
+        .filter { it.accountId == accountId && it.state == DownloadState.DONE }
+        .map { it.bookId }
+        .distinct()
+        .mapNotNull { id ->
+            val b = local.book(accountId, id) ?: local.detail(accountId, id)?.summary() ?: return@mapNotNull null
+            progress[id]?.let { b.copy(progress = it) } ?: b
+        }
+}
 
 /** "3" → 3, "Book 10" → 10, "2.5" → 2.5; null without a number (the server's store.SeriesOrder). */
 fun seriesOrder(index: String?): Double? = index?.let { Regex("""\d+(?:[.,]\d+)?""").find(it)?.value?.replace(',', '.')?.toDoubleOrNull() }

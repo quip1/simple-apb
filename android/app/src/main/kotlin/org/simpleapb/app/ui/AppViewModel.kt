@@ -22,6 +22,7 @@ import org.simpleapb.core.data.auth.AuthRepository
 import org.simpleapb.core.data.db.DownloadRow
 import org.simpleapb.core.data.download.Downloads
 import org.simpleapb.core.data.net.ApiFactory
+import org.simpleapb.core.data.net.Reachability
 import org.simpleapb.core.data.net.SessionEvent
 import org.simpleapb.core.data.sync.SyncEngine
 import org.simpleapb.core.player.PlayerConnection
@@ -40,7 +41,8 @@ constructor(
     private val sync: SyncEngine,
     downloadsRepo: Downloads,
     private val push: PushManager,
-    private val player: PlayerConnection
+    private val player: PlayerConnection,
+    private val reach: Reachability
 ) : ViewModel() {
     /** Every download on the device (badges, the Downloaded view). */
     val downloads: StateFlow<List<DownloadRow>> = downloadsRepo.all.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -97,6 +99,10 @@ constructor(
     fun signedIn(firstAccount: Boolean) {
         _adding.value = false
         if (firstAccount) _tour.value = true
+        // Signing out of the last server later keeps the app, with the books on this device (ADR-0059).
+        useLocal(true)
+        // Signing in is going online: offline mode would only hide the new library.
+        reach.setManual(false)
     }
 
     fun tourDone() {
@@ -139,7 +145,10 @@ constructor(
         _openBook.value = null
     }
 
-    /** "Just play files on this device": the app without a server (brief §7.4 onboarding). */
+    /**
+     * The welcome is behind us: with no server, the app shows the books on
+     * this device (ADR-0059) instead of the welcome again.
+     */
     val localMode: StateFlow<Boolean?> = ui.localMode.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun useLocal(on: Boolean) = viewModelScope.launch { ui.setLocalMode(on) }
@@ -148,14 +157,17 @@ constructor(
 
     fun switchTo(account: Account) = viewModelScope.launch { store.setActive(account.id) }
 
-    /** Signs out and forgets the account's mirror, queued writes and downloads on this device. */
+    /**
+     * Signs out and forgets the account's library and downloads on this
+     * device. Its places and bookmarks stay (ADR-0059): signing in again
+     * gets the same account back, and anything not sent yet goes then.
+     */
     fun signOut(account: Account) = viewModelScope.launch {
         sync.sync(account) // send queued progress first, if the server is reachable
         push.unregister(account)
         player.closeAccount(account.id)
-        // Offline, say: places that didn't get through wait for the next sign-in.
-        val unsent = sync.hasUnsentPlaces(account.id)
-        auth.signOut(account, keepId = unsent)
-        if (unsent) sync.forgetAllButPlaces(account.id) else sync.forget(account.id)
+        auth.signOut(account, keepId = true)
+        sync.forgetAllButPlaces(account.id)
+        ui.setLocalMode(true)
     }
 }

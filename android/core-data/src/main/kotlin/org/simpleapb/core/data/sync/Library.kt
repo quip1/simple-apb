@@ -6,6 +6,7 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -25,8 +26,10 @@ import org.simpleapb.core.data.db.ConflictRow
 import org.simpleapb.core.data.db.DetailRow
 import org.simpleapb.core.data.db.MirrorDao
 import org.simpleapb.core.data.db.OutboxRow
+import org.simpleapb.core.data.db.PlaceRow
 import org.simpleapb.core.data.db.ProgressRow
 import org.simpleapb.core.data.db.SyncedRow
+import org.simpleapb.core.data.net.millis
 
 /** A progress write waiting in the outbox. */
 @Serializable
@@ -74,7 +77,9 @@ constructor(val dao: MirrorDao) {
     suspend fun saveProgress(accountId: String, list: List<Progress>, sending: Long = -1) {
         if (list.isEmpty()) return
         val pending = dao.pendingProgressKeys(accountId, sending).toSet()
-        val keep = list.filter { "progress:${it.bookId}" !in pending }
+        // This device's own unsent place outranks the server's too (ADR-0059).
+        val unsent = dao.unsentPlaces(accountId).map { it.bookId }.toSet() - pendingSending(accountId, sending)
+        val keep = list.filter { "progress:${it.bookId}" !in pending && it.bookId.toString() !in unsent }
         if (keep.isEmpty()) return
         dao.upsertProgress(
             keep.map {
@@ -83,23 +88,109 @@ constructor(val dao: MirrorDao) {
         )
     }
 
-    /** The newest progress this device knows of (from the server, or written here). */
-    suspend fun progress(accountId: String, bookId: String): Progress? = dao.progress(accountId, bookId)?.let { it.toProgress() }
+    /** The book whose outbox write [sending] is being answered: its own place is the one just sent. */
+    private suspend fun pendingSending(accountId: String, sending: Long): Set<String> =
+        if (sending < 0) emptySet() else dao.outbox(accountId).filter { it.seq == sending }.map { it.key.removePrefix("progress:") }.toSet()
+
+    /**
+     * The newest progress this device knows of: what the server last said,
+     * or this device's own place when that is newer (ADR-0059).
+     */
+    suspend fun progress(accountId: String, bookId: String): Progress? = newest(
+        dao.progress(accountId, bookId),
+        dao.place(bookId)?.takeIf {
+            it.accountId ==
+                accountId
+        }
+    )
 
     /** One book's progress as it changes (a sync brings another device's position). */
     fun progressFlow(accountId: String, bookId: String): Flow<Progress?> = dao.progressFlow(accountId, bookId).map { it?.toProgress() }
 
-    /** This device's places that haven't reached the server yet (book id → place), ADR-0056. */
-    suspend fun unsentPlaces(accountId: String): Map<String, Progress> = dao
-        .pendingProgressKeys(accountId)
-        .map { it.removePrefix("progress:") }
-        .mapNotNull { id -> progress(accountId, id)?.let { id to it } }
-        .toMap()
+    /** This device's places that haven't reached the server yet (book id → place), ADR-0056 and ADR-0059. */
+    suspend fun unsentPlaces(accountId: String): Map<String, Progress> {
+        val queued = dao.pendingProgressKeys(accountId).map { it.removePrefix("progress:") }
+        val own = dao.unsentPlaces(accountId).map { it.bookId }
+        return (queued + own).distinct().mapNotNull { id -> progress(accountId, id)?.let { id to it } }.toMap()
+    }
 
     /** How many places are waiting to be sent, as it changes. */
-    fun unsentCount(accountId: String): Flow<Int> = dao.pendingProgressFlow(accountId).map { it.size }
+    fun unsentCount(accountId: String): Flow<Int> = combine(dao.pendingProgressFlow(accountId), dao.unsentPlacesFlow(accountId)) { queued, own ->
+        (queued.map { it.key.removePrefix("progress:") } + own.map { it.bookId }).distinct().size
+    }
 
-    suspend fun allProgress(accountId: String): Map<String, Progress> = dao.allProgress(accountId).associate { it.bookId to it.toProgress() }
+    suspend fun allProgress(accountId: String): Map<String, Progress> {
+        val server = dao.allProgress(accountId).associateBy { it.bookId }
+        val own = dao.places(accountId).associateBy { it.bookId }
+        return (server.keys + own.keys).mapNotNull { id -> newest(server[id], own[id])?.let { id to it } }.toMap()
+    }
+
+    // ── this device's own places (ADR-0059) ──
+
+    /** This device's own record of a book, if it has one. */
+    suspend fun place(bookId: String): PlaceRow? = dao.place(bookId)
+
+    /**
+     * Writes this device's place for a book before anything is sent. The
+     * place stays unsent until [placeSent] says the server has it. A
+     * finished flag of null keeps the book's finished state as it was.
+     */
+    suspend fun writePlace(
+        accountId: String,
+        bookId: String,
+        positionMs: Long,
+        speed: Float,
+        finished: Boolean?,
+        clientTs: String,
+        sent: Boolean = false,
+        /** A save between reports: it stays as sent (or not) as the last report left it. */
+        keepSent: Boolean = false
+    ) {
+        val before = dao.place(bookId)
+        val now = System.currentTimeMillis()
+        val finishedAt =
+            when (finished) {
+                true -> before?.finishedAt ?: clientTs
+                false -> null
+                null -> before?.finishedAt ?: dao.progress(accountId, bookId)?.finishedAt
+            }
+        val sentAt =
+            when {
+                sent -> now
+                keepSent -> before?.sentAtMs
+                else -> null
+            }
+        dao.upsertPlace(PlaceRow(bookId, accountId, positionMs.coerceAtLeast(0), speed, finishedAt, clientTs, now, sentAt))
+    }
+
+    /** The server has the place that was written at [clientTs]. */
+    suspend fun placeSent(bookId: String, clientTs: String) = dao.placeSent(bookId, clientTs, System.currentTimeMillis())
+
+    /** The server lost a place it once had: send it again (ADR-0059). */
+    suspend fun placeUnsent(bookId: String) = dao.placeUnsent(bookId)
+
+    /** This device's unsent places for an account, oldest first. */
+    suspend fun unsentOwnPlaces(accountId: String): List<PlaceRow> = dao.unsentPlaces(accountId).sortedBy { it.writtenAtMs }
+
+    /** This device's places for an account. */
+    suspend fun ownPlaces(accountId: String): List<PlaceRow> = dao.places(accountId)
+
+    private fun newest(server: ProgressRow?, own: PlaceRow?): Progress? = when {
+        own == null -> server?.toProgress()
+        server == null || millis(own.clientTs) > millis(server.clientTs) -> own.toProgress(server?.deviceName)
+        else -> server.toProgress()
+    }
+
+    private fun PlaceRow.toProgress(deviceName: String?) = Progress(
+        bookId = UUID.fromString(bookId),
+        positionMs = positionMs,
+        deviceId = NO_DEVICE,
+        clientTs = clientTs,
+        updatedAt = clientTs,
+        speed = speed,
+        deviceName = deviceName,
+        finishedAt = finishedAt
+    )
 
     private fun ProgressRow.toProgress() = Progress(
         bookId = UUID.fromString(bookId),

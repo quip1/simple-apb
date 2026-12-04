@@ -66,6 +66,7 @@ import org.simpleapb.app.player.clock
 import org.simpleapb.app.player.duration
 import org.simpleapb.app.ui.ConfirmDialog
 import org.simpleapb.app.ui.Notice
+import org.simpleapb.app.ui.OfflineNotice
 import org.simpleapb.app.ui.Pager
 import org.simpleapb.app.ui.ScreenHeader
 import org.simpleapb.app.ui.SectionTitle
@@ -155,7 +156,8 @@ fun BookScreen(
             Text(stringResource(UiR.string.book_time_left, pct.toString(), duration(b.durationMs - positionMs)))
         }
 
-        if (s.offline) Notice(stringResource(UiR.string.app_offline_notice), error = false)
+        // The offline bar says it when the app knows; this covers the moment before.
+        OfflineNotice(s.offline)
         if (b.needsReview == true && b.canEdit == true) Notice(stringResource(UiR.string.meta_needs_review_banner), error = false)
         s.notice?.let { Notice(noticeText(it), error = false) }
         s.error?.let { Notice(errorText(it)) }

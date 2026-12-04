@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +71,9 @@ import org.simpleapb.app.home.PlacesScreen
 import org.simpleapb.app.library.LibraryScreen
 import org.simpleapb.app.library.PersonKind
 import org.simpleapb.app.library.PersonScreen
+import org.simpleapb.app.local.DeviceHome
+import org.simpleapb.app.local.DeviceLibrary
+import org.simpleapb.app.local.DeviceSettings
 import org.simpleapb.app.local.FoldersScreen
 import org.simpleapb.app.local.LocalBookScreen
 import org.simpleapb.app.player.CarDetector
@@ -88,6 +92,7 @@ import org.simpleapb.app.settings.SettingsScreen
 import org.simpleapb.app.stats.StatsScreen
 import org.simpleapb.core.data.account.Account
 import org.simpleapb.core.data.download.DownloadState
+import org.simpleapb.core.data.net.ApiFailure
 import org.simpleapb.core.player.PlayerEvent
 import org.simpleapb.core.ui.LocalEink
 import org.simpleapb.core.ui.R as UiR
@@ -142,15 +147,25 @@ private enum class Tab(val route: Any, val icon: ImageVector, val label: Int) {
     }
 }
 
-/** The signed-in app: tabs, screens, the mini player, the conflict prompt and player notices. */
+/** Tabs with no server signed in: what works with the books on this device alone (ADR-0059). */
+private val DeviceTabs = listOf(Tab.HOME, Tab.LIBRARY, Tab.SETTINGS)
+
+/**
+ * The app: tabs, screens, the mini player, the conflict prompt and player
+ * notices. With no [account] it is the same app with the books on this
+ * device (ADR-0059); a server adds its library next to them.
+ */
 @Composable
-fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackbar: SnackbarHostState) {
+fun MainApp(app: AppViewModel, account: Account?, accounts: List<Account>, snackbar: SnackbarHostState) {
     val me by app.me.collectAsStateWithLifecycle()
     val m = me
-    if (m != null && m.totpRequired && !m.totpEnabled) {
+    if (account != null && m != null && m.totpRequired && !m.totpEnabled) {
         EnrollRequiredScreen(app, account)
         return
     }
+    val connection = rememberConnection(account)
+    val currentConnection by rememberUpdatedState(connection)
+    val tabs = if (account == null) DeviceTabs else Tab.entries
     val nav = rememberNavController()
     val player: PlayerViewModel = hiltViewModel()
     val eink = LocalEink.current
@@ -163,7 +178,7 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
     val res = LocalResources.current
     // The tab stays lit while the user is on a page opened from it.
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
-    val lit = Tab.entries.firstOrNull { it.matches(destination) } ?: tab
+    val lit = tabs.firstOrNull { it.matches(destination) } ?: tab.takeIf { it in tabs } ?: Tab.HOME
     LaunchedEffect(lit) { tab = lit }
 
     var switching by rememberSaveable { mutableStateOf(false) }
@@ -187,7 +202,21 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
                     is PlayerEvent.Bookmarked -> res.getString(UiR.string.app_player_bookmark_added, clock(e.positionMs))
                     PlayerEvent.SleepExtended -> res.getString(UiR.string.app_player_sleep_extended)
                     PlayerEvent.PlaybackFailed -> res.getString(UiR.string.player_error_playback)
-                    is PlayerEvent.LoadFailed -> errorMessage(context, e.failure)
+                    is PlayerEvent.LoadFailed ->
+                        // Offline (ADR-0059): a book that only streams needs the server.
+                        if (e.failure == ApiFailure.Offline && currentConnection.offline) {
+                            res.getString(
+                                if (currentConnection ==
+                                    Connection.OfflineMode
+                                ) {
+                                    UiR.string.app_offline_needs_server_manual
+                                } else {
+                                    UiR.string.app_offline_needs_server
+                                }
+                            )
+                        } else {
+                            errorMessage(context, e.failure)
+                        }
                     is PlayerEvent.BookmarkFailed -> errorMessage(context, e.failure)
                 }
             snackbar.showSnackbar(text)
@@ -211,11 +240,13 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
 
     val downloads by app.downloads.collectAsStateWithLifecycle()
     val downloaded =
-        remember(downloads, account.id) {
-            downloads.filter { it.accountId == account.id && it.state == DownloadState.DONE }.map { it.bookId }.toSet()
+        remember(downloads, account?.id) {
+            downloads.filter { it.accountId == account?.id && it.state == DownloadState.DONE }.map { it.bookId }.toSet()
         }
-    CompositionLocalProvider(LocalDownloaded provides downloaded) {
+    val openLocalBook = { id: String -> nav.navigate(LocalBookRoute(id)) }
+    CompositionLocalProvider(LocalDownloaded provides downloaded, LocalConnection provides connection) {
         Column(Modifier.fillMaxSize()) {
+            if (account != null && !onPlayer && !onCar) OfflineBar(account, connection)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 NavHost(
                     navController = nav,
@@ -225,44 +256,64 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
                     exitTransition = { if (eink) ExitTransition.None else fadeOut() }
                 ) {
                     composable<HomeRoute> {
-                        HomeScreen(
-                            account,
-                            onBook = openBook,
-                            onLibrary = { shelf -> nav.navigate(LibraryRoute(shelf = shelf)) },
-                            onLocalBook = { nav.navigate(LocalBookRoute(it)) },
-                            onSwitch = { switching = true },
-                            onOpenPlayer = showPlayer,
-                            onPlaces = { nav.navigate(PlacesRoute) }
-                        )
+                        if (account == null) {
+                            DeviceHome(onBook = openLocalBook, onFolders = { nav.navigate(FoldersRoute) }, onConnect = app::startAdding)
+                        } else {
+                            HomeScreen(
+                                account,
+                                onBook = openBook,
+                                onLibrary = { shelf -> nav.navigate(LibraryRoute(shelf = shelf)) },
+                                onLocalBook = openLocalBook,
+                                onSwitch = { switching = true },
+                                onOpenPlayer = showPlayer,
+                                onPlaces = { nav.navigate(PlacesRoute) }
+                            )
+                        }
                     }
                     composable<LibraryRoute> { e ->
                         val r = e.toRoute<LibraryRoute>()
-                        LibraryScreen(account, r.shelf, r.tag, r.tagName, onBook = openBook, onPerson = openPerson, onLocalBook = {
-                            nav.navigate(LocalBookRoute(it))
-                        })
+                        if (account == null) {
+                            DeviceLibrary(onBook = openLocalBook, onFolders = { nav.navigate(FoldersRoute) })
+                        } else {
+                            LibraryScreen(account, r.shelf, r.tag, r.tagName, onBook = openBook, onPerson = openPerson, onLocalBook = openLocalBook)
+                        }
                     }
-                    composable<DownloadsRoute> { DownloadsScreen(account, onBook = openBook) }
+                    composable<DownloadsRoute> { account?.let { DownloadsScreen(it, onBook = openBook) } }
                     composable<PlacesRoute> {
-                        PlacesScreen(account, onBook = openBook, onPlay = { id ->
-                            player.play(id)
-                            showPlayer()
-                        })
+                        account?.let {
+                            PlacesScreen(it, onBook = openBook, onPlay = { id ->
+                                player.play(id)
+                                showPlayer()
+                            })
+                        }
                     }
-                    composable<StatsRoute> { StatsScreen(account, onBook = openBook, onAuthor = { openPerson(PersonKind.AUTHOR, it) }) }
+                    composable<StatsRoute> {
+                        account?.let { StatsScreen(it, onBook = openBook, onAuthor = { a -> openPerson(PersonKind.AUTHOR, a) }) }
+                    }
                     composable<SettingsRoute> {
-                        SettingsScreen(
-                            account,
-                            onPlayback = { nav.navigate(PlaybackSettingsRoute) },
-                            onSecurity = { nav.navigate(SecurityRoute) },
-                            onAccounts = { nav.navigate(AccountsRoute) },
-                            onSignOut = { app.signOut(account) },
-                            onFolders = { nav.navigate(FoldersRoute) },
-                            onNotifications = { nav.navigate(NotificationsRoute) },
-                            onPlaces = { nav.navigate(PlacesRoute) }
-                        )
+                        if (account == null) {
+                            DeviceSettings(
+                                app,
+                                onFolders = { nav.navigate(FoldersRoute) },
+                                onPlayback = { nav.navigate(PlaybackSettingsRoute) },
+                                onConnect = app::startAdding
+                            )
+                        } else {
+                            SettingsScreen(
+                                account,
+                                onPlayback = { nav.navigate(PlaybackSettingsRoute) },
+                                onSecurity = { nav.navigate(SecurityRoute) },
+                                onAccounts = { nav.navigate(AccountsRoute) },
+                                onSignOut = { app.signOut(account) },
+                                onFolders = { nav.navigate(FoldersRoute) },
+                                onNotifications = { nav.navigate(NotificationsRoute) },
+                                onPlaces = { nav.navigate(PlacesRoute) }
+                            )
+                        }
                     }
                     composable<BookRoute> { e ->
                         val id = e.toRoute<BookRoute>().id
+                        if (account == null) return@composable
                         BookScreen(
                             account,
                             id,
@@ -276,7 +327,7 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
                     composable<EditBookRoute> { e -> EditBookScreen(e.toRoute<EditBookRoute>().id, onDone = back) }
                     composable<PersonRoute> { e ->
                         val r = e.toRoute<PersonRoute>()
-                        PersonScreen(account, r.kind, r.id, onBack = back, onBook = openBook)
+                        account?.let { PersonScreen(it, r.kind, r.id, onBack = back, onBook = openBook) }
                     }
                     composable<PlayerRoute> {
                         PlayerScreen(player, onClose = back, onCarMode = { nav.navigate(CarModeRoute) { launchSingleTop = true } })
@@ -287,12 +338,12 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
                     composable<LocalBookRoute> { e -> LocalBookScreen(e.toRoute<LocalBookRoute>().id, account, onBack = back, onPlayer = showPlayer) }
                     composable<FoldersRoute> { FoldersScreen(onBack = back) }
                     composable<NotificationsRoute> { NotificationsScreen(onBack = back) }
-                    composable<AccountsRoute> { AccountsScreen(app, account, accounts, onBack = back) }
+                    composable<AccountsRoute> { account?.let { AccountsScreen(app, it, accounts, onBack = back) } }
                 }
             }
             if (!onPlayer && !onCar) {
                 MiniPlayer(player, onOpen = showPlayer)
-                TabBar(lit) { t ->
+                TabBar(tabs, lit) { t ->
                     if (t == lit) {
                         // Tapping the tab you're in goes back to its first page.
                         if (!t.matches(destination)) nav.backToTabRoot(t)
@@ -306,7 +357,7 @@ fun MainApp(app: AppViewModel, account: Account, accounts: List<Account>, snackb
         }
     }
     ConflictDialog(player)
-    if (switching) {
+    if (switching && account != null) {
         AccountSwitcher(
             active = account,
             accounts = accounts,
@@ -349,13 +400,13 @@ private fun NavHostController.goToTab(t: Tab) {
 
 /** Bottom tabs. The selected tab is bold (and underlined on e-ink), never colour alone (brief §11). */
 @Composable
-private fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun TabBar(tabs: List<Tab>, selected: Tab, onSelect: (Tab) -> Unit) {
     val eink = LocalEink.current
     // Five labels don't fit at large text sizes (200 %, brief §11): icons only then, still named for TalkBack.
     val iconsOnly = LocalDensity.current.fontScale >= ICONS_ONLY_SCALE
     if (eink) HorizontalDivider(thickness = 2.dp)
     NavigationBar(tonalElevation = if (eink) 0.dp else 3.dp) {
-        Tab.entries.forEach { t ->
+        tabs.forEach { t ->
             val on = t == selected
             val name = stringResource(t.label)
             NavigationBarItem(

@@ -1828,6 +1828,38 @@ Also closed in the same pass: an Android report made after the account was signe
 queued instead of dropped, and **Sign out** pressed while places are still unsent keeps them
 (and the account's id) for the next sign-in, as a server sign-out does (ADR-0057).
 
+## ADR-0059 — One app for device and server books, offline mode, and places the phone owns
+
+Jacob widened the scope (2026-12-04): splitting the Android app into a "local" app and a
+"server" app strayed from its purpose. It is one app again. With no server it opens on Home,
+Library and Settings for the books in folders on this device, with a way to connect a server;
+signing out of the last server comes back there. With a server, folder books sit on Home next
+to the server's.
+
+**Offline mode.** Every signed-in request passes an OkHttp interceptor in
+`core-data/net/Reachability.kt`. A failed request (or a 502–504 from a proxy in front of a
+stopped server) is checked with one `/health` probe before the server counts as unreachable,
+so a dropped stream doesn't flip the app. While unreachable it is probed every 15 s, backing off
+to a minute, and at once when the phone gets a network; the first answer brings it back and
+tells the sync engine to send what waited. Settings → Connection has an **Offline mode** switch:
+requests then fail at once without touching the network. Either way a bar at the top of every
+screen says which server can't be reached and when it last answered (or that offline mode is
+on), with **Try again** or **Go online**, and Home and Library slim down to the books that play
+now: the downloads, the ones in progress first.
+
+**The phone keeps its own records.** A new Room table, `places` (one row per book), is this
+device's record of where it is in each book. Every report writes it first; the outbox is only
+the transport. The sync engine sends any place not marked sent even if its outbox entry is gone,
+sends again a place the server lost (an older server `client_ts` than one this device already
+sent, or missing after a full resync), and marks a place sent on success, on a conflict (asked
+once, not sent forever) and on a permanent refusal. Reads use the newer of the server's place and
+this device's. Sign-out keeps the places and the unsent bookmarks. The old per-book positions in
+the playback store move into the table once.
+
+Later phases, agreed but not built yet: matching device books to server books by fingerprint so
+their places sync (3), and folders, offline mode and local records in the Windows app (4). Until
+then the merged view is the active server plus this device's folders, not every signed-in server.
+
 ## Open questions for Jacob
 
 | # | Question | Current choice (until answered) |

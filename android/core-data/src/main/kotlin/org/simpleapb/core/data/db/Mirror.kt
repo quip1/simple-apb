@@ -40,6 +40,29 @@ data class ProgressRow(
     val deviceName: String?
 )
 
+/**
+ * This device's own record of where it is in a book (ADR-0059): written
+ * before anything is sent, and never cleared by a sign-out, a snapshot or
+ * an outage. The mirror's [ProgressRow] is what the server last said;
+ * this is what this device knows. [sentAtMs] is null until the server has
+ * this place. Book ids are unique across servers (random UUIDs, or
+ * `local:` for books in folders), so the book alone is the key.
+ */
+@Entity(tableName = "places")
+data class PlaceRow(
+    @PrimaryKey val bookId: String,
+    /** The account it belongs to; `local` for a book in a folder on this device. */
+    val accountId: String,
+    val positionMs: Long,
+    val speed: Float,
+    val finishedAt: String?,
+    /** RFC 3339: the time sent as `client_ts`. */
+    val clientTs: String,
+    /** When this device wrote it (epoch ms). */
+    val writtenAtMs: Long,
+    val sentAtMs: Long?
+)
+
 @Entity(tableName = "bookmarks", primaryKeys = ["accountId", "id"])
 data class BookmarkRow(val accountId: String, val id: String, val bookId: String, val positionMs: Long, val note: String?, val updatedAt: String)
 
@@ -173,6 +196,41 @@ interface MirrorDao {
     @Query("DELETE FROM progress WHERE accountId = :a AND bookId = :b")
     suspend fun deleteProgress(a: String, b: String)
 
+    // ── this device's own places (ADR-0059) ──
+    @Upsert suspend fun upsertPlace(row: PlaceRow)
+
+    @Query("SELECT * FROM places WHERE bookId = :b")
+    suspend fun place(b: String): PlaceRow?
+
+    @Query("SELECT * FROM places WHERE bookId = :b")
+    fun placeFlow(b: String): Flow<PlaceRow?>
+
+    @Query("SELECT * FROM places WHERE accountId = :a")
+    suspend fun places(a: String): List<PlaceRow>
+
+    @Query("SELECT * FROM places WHERE accountId = :a")
+    fun placesFlow(a: String): Flow<List<PlaceRow>>
+
+    @Query("SELECT * FROM places WHERE accountId = :a AND sentAtMs IS NULL")
+    suspend fun unsentPlaces(a: String): List<PlaceRow>
+
+    @Query("SELECT * FROM places WHERE accountId = :a AND sentAtMs IS NULL")
+    fun unsentPlacesFlow(a: String): Flow<List<PlaceRow>>
+
+    /** The server has the place written at [clientTs] (a newer one written since stays unsent). */
+    @Query("UPDATE places SET sentAtMs = :at WHERE bookId = :b AND clientTs = :clientTs")
+    suspend fun placeSent(b: String, clientTs: String, at: Long)
+
+    @Query("UPDATE places SET sentAtMs = NULL WHERE bookId = :b")
+    suspend fun placeUnsent(b: String)
+
+    /** The account whose mirror has a place for the book, if any (moving older positions over). */
+    @Query("SELECT accountId FROM progress WHERE bookId = :b LIMIT 1")
+    suspend fun progressOwner(b: String): String?
+
+    @Query("DELETE FROM places WHERE bookId = :b AND sentAtMs IS NOT NULL")
+    suspend fun deleteSentPlace(b: String)
+
     // ── bookmarks ──
     @Upsert suspend fun upsertBookmarks(rows: List<BookmarkRow>)
 
@@ -262,7 +320,8 @@ interface MirrorDao {
     @Query("DELETE FROM downloads WHERE accountId = :a AND bookId = :b")
     suspend fun deleteDownload(a: String, b: String)
 
-    @Query("DELETE FROM outbox WHERE accountId = :a AND kind != 'progress'")
+    /** Everything but places and bookmarks not sent yet: those wait for the next sign-in (ADR-0059). */
+    @Query("DELETE FROM outbox WHERE accountId = :a AND kind NOT IN ('progress', 'bookmark_create', 'bookmark_delete')")
     suspend fun clearOutboxButPlaces(a: String)
 
     /** Like [forgetAccount], but places not sent yet stay for the next sign-in (ADR-0057). */
@@ -341,11 +400,11 @@ interface MirrorDao {
     entities = [
         BookRow::class, DetailRow::class, ProgressRow::class, BookmarkRow::class, CollectionRow::class,
         OutboxRow::class, ConflictRow::class, SyncedRow::class, SyncStateRow::class, DownloadRow::class,
-        LocalBookRow::class
+        LocalBookRow::class, PlaceRow::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)]
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
 )
 abstract class MirrorDb : RoomDatabase() {
     abstract fun dao(): MirrorDao

@@ -42,6 +42,7 @@ import org.simpleapb.api.model.BookSummary
 import org.simpleapb.app.data.MeSession
 import org.simpleapb.app.library.OfflineFilter
 import org.simpleapb.app.ui.Notice
+import org.simpleapb.app.ui.OfflineNotice
 import org.simpleapb.app.ui.ScreenHeader
 import org.simpleapb.app.ui.TouchTarget
 import org.simpleapb.app.ui.errorText
@@ -171,7 +172,8 @@ fun PlacesScreen(account: Account, onBook: (String) -> Unit, onPlay: (String) ->
             Text(stringResource(UiR.string.sync_all_sent))
         }
         s.error?.let { Notice(errorText(it)) }
-        if (s.offline) Notice(stringResource(UiR.string.app_offline_notice), error = false)
+        // The offline bar says it when the app knows; this covers the moment before.
+        OfflineNotice(s.offline)
         when {
             !s.loaded -> Text(stringResource(UiR.string.common_loading))
             s.books.isEmpty() -> Text(stringResource(UiR.string.sync_empty))

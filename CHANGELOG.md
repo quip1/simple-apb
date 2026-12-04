@@ -5,6 +5,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Offline mode** (Android): when the server can't be reached, a bar at the top says so, with
+  when it last answered and **Try again**; Home and Library show just the books that play now.
+  Settings → Connection has an **Offline mode** switch to stay off the network on purpose
+  (ADR-0059).
+- One Android app for books on this device and on a server: with no server it opens on Home,
+  Library and Settings for your folders, and signing out comes back there instead of to a
+  separate "local" app (ADR-0059).
+
+### Changed
+
+- Android keeps its own record of where you are in every book and sends it from there, so a
+  place survives a lost outbox, a server restored from backup, or a full resync (ADR-0059).
+- Signing out on Android keeps unsent bookmarks as well as places.
+
 ## [0.6.1] - 2026-12-01
 
 ### Added

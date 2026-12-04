@@ -40,7 +40,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.simpleapb.api.endpoints.LibraryApi.ShelfListLibrary
@@ -49,9 +48,11 @@ import org.simpleapb.api.model.BookSummary
 import org.simpleapb.api.model.Recommendation
 import org.simpleapb.app.data.MeSession
 import org.simpleapb.app.library.OfflineFilter
-import org.simpleapb.app.library.summary
+import org.simpleapb.app.library.downloadedBooks
 import org.simpleapb.app.local.LocalShelf
+import org.simpleapb.app.ui.LocalConnection
 import org.simpleapb.app.ui.Notice
+import org.simpleapb.app.ui.OfflineNotice
 import org.simpleapb.app.ui.ScreenHeader
 import org.simpleapb.app.ui.Shelf
 import org.simpleapb.app.ui.TouchTarget
@@ -60,10 +61,10 @@ import org.simpleapb.app.update.UpdateBanner
 import org.simpleapb.core.data.account.Account
 import org.simpleapb.core.data.auth.Outcome
 import org.simpleapb.core.data.auth.call
-import org.simpleapb.core.data.download.DownloadState
 import org.simpleapb.core.data.download.Downloads
 import org.simpleapb.core.data.net.Api
 import org.simpleapb.core.data.net.ApiFailure
+import org.simpleapb.core.data.net.Reachability
 import org.simpleapb.core.data.sync.LocalLibrary
 import org.simpleapb.core.data.sync.SyncEngine
 import org.simpleapb.core.ui.R as UiR
@@ -93,6 +94,7 @@ constructor(
     private val session: MeSession,
     private val local: LocalLibrary,
     private val downloads: Downloads,
+    private val reach: Reachability,
     engine: SyncEngine
 ) : ViewModel() {
     private val _state = MutableStateFlow(HomeState())
@@ -104,6 +106,11 @@ constructor(
 
     fun load() = viewModelScope.launch {
         val api = session.api() ?: return@launch
+        // Offline (ADR-0059): straight to what this device can play, without waiting on the network.
+        if (session.active()?.let { reach.offline(it.id) } == true) {
+            offline()
+            return@launch
+        }
         val lib = api.library
         val r =
             coroutineScope {
@@ -140,20 +147,23 @@ constructor(
             )
     }
 
-    /** Offline: what this device knows — books in progress, and the downloads. */
+    /**
+     * Offline: the slim library (ADR-0059). Only books that play now are
+     * shown: the downloads, the ones being listened to first, each at this
+     * device's newest place. Books in folders have their own shelf.
+     */
     private suspend fun offline() {
         val account = session.active() ?: return
-        val progress = local.allProgress(account.id)
-        val all = local.books(account.id).map { b -> progress[b.id.toString()]?.let { b.copy(progress = it) } ?: b }
-        val done = downloads.all.first().filter { it.accountId == account.id && it.state == DownloadState.DONE }.map { it.bookId }.toSet()
-        val downloaded =
-            done.mapNotNull { id -> all.firstOrNull { it.id.toString() == id } ?: local.detail(account.id, id)?.summary() }
+        val playable = downloadedBooks(account.id, downloads, local)
+        val continuing = OfflineFilter.apply(playable, ShelfListLibrary.IN_PROGRESS, SortListLibrary.RECENT_PLAYED, "", null).take(ROW)
+        val (shown, unsent) = withUnsent(continuing, local.unsentPlaces(account.id))
         _state.value =
             HomeState(
                 loaded = true,
                 offline = true,
-                continuing = OfflineFilter.apply(all, ShelfListLibrary.IN_PROGRESS, SortListLibrary.RECENT_PLAYED, "", null).take(ROW),
-                downloaded = downloaded
+                continuing = shown,
+                unsent = unsent,
+                downloaded = playable.filter { b -> continuing.none { it.id == b.id } }
             )
     }
 
@@ -198,7 +208,8 @@ fun HomeScreen(
     val s by vm.state.collectAsStateWithLifecycle()
     val player: org.simpleapb.app.player.PlayerViewModel = hiltViewModel()
     val playing by player.book.collectAsStateWithLifecycle()
-    LaunchedEffect(account.id) { vm.load() }
+    val connection = LocalConnection.current
+    LaunchedEffect(account.id, connection.offline) { vm.load() }
     val open = { b: BookSummary -> onBook(b.id.toString()) }
     Column(
         Modifier
@@ -219,14 +230,20 @@ fun HomeScreen(
         }
         UpdateBanner()
         s.error?.let { Notice(errorText(it)) }
-        if (s.offline) Notice(stringResource(UiR.string.app_offline_notice), error = false)
+        // The offline bar says it when the app knows; this covers the moment before.
+        OfflineNotice(s.offline)
         when {
             !s.loaded -> Text(stringResource(UiR.string.common_loading))
+            s.empty && s.offline -> {
+                Text(stringResource(UiR.string.app_offline_none))
+                LocalShelf(onLocalBook)
+            }
             s.empty -> {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(UiR.string.home_empty_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(UiR.string.home_empty_body))
                 }
+                LocalShelf(onLocalBook)
             }
             else -> {
                 // The book you're on, front and centre (ADR-0051); below it the other

@@ -188,6 +188,12 @@ class PlayerLogicTest {
         assertEquals(1.35f, store.speed("b1"))
         store.saveLocalPosition("b1", 1234, 99)
         assertEquals(LocalPosition(1234, 99), store.localPosition("b1"))
+        // Positions saved by older versions are listed once, to move into the device record (ADR-0059).
+        store.saveLocalPosition("local:abc", 50, 7)
+        assertEquals(mapOf("b1" to LocalPosition(1234, 99), "local:abc" to LocalPosition(50, 7)), store.positions())
+        assertEquals(false, store.positionsMigrated())
+        store.setPositionsMigrated()
+        assertEquals(true, store.positionsMigrated())
         store.setLastBook("acc", "b1")
         assertEquals(LastBook("acc", "b1"), store.lastBook())
         dir.deleteRecursively()
