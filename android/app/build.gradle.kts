@@ -41,8 +41,8 @@ android {
         applicationId = "org.simpleapb.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 601
-        versionName = "0.6.1"
+        versionCode = 605
+        versionName = "0.6.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PRESET_SERVER", "\"${presetServer()}\"")
     }

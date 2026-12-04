@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-04
+
 ### Added
 
 - **Offline mode** (Android): when the server can't be reached, a bar at the top says so, with
