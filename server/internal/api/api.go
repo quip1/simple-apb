@@ -38,6 +38,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /api/health", s.health)
+	// 0.6's address for it: a 0.6 install that updates itself keeps 0.6's
+	// compose file, whose healthcheck asks here, and would roll back without it.
+	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.Handle("POST /api/logout", s.user(s.logout))
 	mux.Handle("GET /api/me", s.user(s.me))

@@ -52,6 +52,7 @@ Usage:
 Settings (environment variables):
   SIMPLEAPB_LIBRARY        the audiobook folder (default /library)
   SIMPLEAPB_DATA           where the database, covers and backups live (default /data)
+  SIMPLEAPB_LEGACY_DB      a 0.6 database to bring over on first start (default /config/simpleapb.db)
   SIMPLEAPB_ADDR           listen address (default :8080)
   SIMPLEAPB_SCAN_INTERVAL  how often to rescan, e.g. 30m; 0 turns it off (default 30m)
   SIMPLEAPB_METADATA       online lookups: on or off (default on)
@@ -68,6 +69,25 @@ type config struct {
 	Metadata                 bool
 	AudibleRegion            string
 	AdminUser, AdminPassword string
+	LegacyDB                 string // a 0.6 database to bring over on first start
+}
+
+// Where 0.6's Docker image kept its database.
+const legacyDefault = "/config/simpleapb.db"
+
+// defaultData is the data folder when SIMPLEAPB_DATA isn't set: /data, or,
+// in a 0.6 container that updated itself (its compose file mounts /config,
+// not /data, so /data has no database), a folder beside the old database on
+// that same volume, so 0.7's data is kept too. The old database is only read.
+func defaultData(legacyDB string) string { return chooseData("/data", legacyDB) }
+
+func chooseData(data, legacyDB string) string {
+	if _, err := os.Stat(filepath.Join(data, "simpleapb.db")); err != nil {
+		if _, err := os.Stat(legacyDB); err == nil {
+			return filepath.Join(filepath.Dir(legacyDB), "simpleapb-0.7")
+		}
+	}
+	return data
 }
 
 func env(key, def string) string {
@@ -80,11 +100,14 @@ func env(key, def string) string {
 func loadConfig() (config, error) {
 	c := config{
 		Library:       env("SIMPLEAPB_LIBRARY", "/library"),
-		Data:          env("SIMPLEAPB_DATA", "/data"),
+		Data:          env("SIMPLEAPB_DATA", defaultData(env("SIMPLEAPB_LEGACY_DB", legacyDefault))),
 		Addr:          env("SIMPLEAPB_ADDR", ":8080"),
 		AudibleRegion: strings.ToLower(env("SIMPLEAPB_AUDIBLE_REGION", "us")),
 		AdminUser:     os.Getenv("SIMPLEAPB_ADMIN_USERNAME"),
 		AdminPassword: os.Getenv("SIMPLEAPB_ADMIN_PASSWORD"),
+		// Where 0.6's Docker image kept its database. A 0.6 install that
+		// updated itself to 0.7 still mounts it there.
+		LegacyDB: env("SIMPLEAPB_LEGACY_DB", legacyDefault),
 	}
 	iv := env("SIMPLEAPB_SCAN_INTERVAL", "30m")
 	if iv == "0" {
@@ -212,10 +235,43 @@ func newScanner(cfg config, st *store.Store, log *slog.Logger) (*library.Scanner
 	return sc, nil
 }
 
+// legacyToImport says whether this is the first start of a server that has
+// a 0.6 database to bring over: no accounts yet, and the old file is there.
+func legacyToImport(ctx context.Context, cfg config, st *store.Store, log *slog.Logger) bool {
+	if cfg.LegacyDB == "" {
+		return false
+	}
+	if _, err := os.Stat(cfg.LegacyDB); err != nil {
+		return false
+	}
+	n, err := st.CountUsers(ctx)
+	if err != nil || n > 0 {
+		return false
+	}
+	log.Info("found a Simple APB 0.6 database; bringing its accounts, places and bookmarks over", "path", cfg.LegacyDB)
+	return true
+}
+
+func importLegacy(ctx context.Context, cfg config, st *store.Store, log *slog.Logger) {
+	rep, err := legacy.Import(ctx, cfg.LegacyDB, st)
+	if err != nil {
+		log.Error("importing the 0.6 database failed; run simpleapb import-legacy by hand (docs/SELF-HOSTING.md)", "err", err)
+		return
+	}
+	log.Info("0.6 import", "report", strings.TrimSpace(rep.String()))
+}
+
 func serve(ctx context.Context, cfg config, st *store.Store, log *slog.Logger) error {
 	sc, err := newScanner(cfg, st, log)
 	if err != nil {
 		return err
+	}
+	// A 0.6 install that updated itself: bring its accounts over now, so
+	// people can sign in at once, and again after the first scan, when there
+	// are books to attach places and bookmarks to (importing twice is safe).
+	fromLegacy := legacyToImport(ctx, cfg, st, log)
+	if fromLegacy {
+		importLegacy(ctx, cfg, st, log)
 	}
 	if err := firstAdmin(ctx, cfg, st, log); err != nil {
 		return err
@@ -244,6 +300,10 @@ func serve(ctx context.Context, cfg config, st *store.Store, log *slog.Logger) e
 		for {
 			if err := sc.Scan(ctx); err != nil && !errors.Is(err, context.Canceled) {
 				log.Error("scan failed", "err", err)
+			}
+			if fromLegacy {
+				fromLegacy = false
+				importLegacy(ctx, cfg, st, log)
 			}
 			select {
 			case <-ctx.Done():

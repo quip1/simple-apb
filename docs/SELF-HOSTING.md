@@ -11,7 +11,9 @@ docker compose -f deploy/docker-compose.yml exec simpleapb simpleapb user add YO
 Then install the Android app and sign in with `http://<this machine>:8080`. To reach it from outside your
 network, put it behind a reverse proxy with HTTPS.
 
-The library is mounted read-only. The database, extracted covers and daily backups are in `deploy/data`.
+The library is mounted read-only. The database, extracted covers and daily backups are in the Docker volume
+`deploy_data`; copy a backup out with `docker compose -f deploy/docker-compose.yml cp
+simpleapb:/data/backups ./backups`.
 
 ## Without Docker
 
@@ -48,8 +50,14 @@ simpleapb user list | rm NAME | admin NAME on|off
 
 ## Coming from 0.6
 
-0.7 starts with a new database. To bring accounts (with their passwords), places and bookmarks over from a 0.6
-SQLite database:
+**With 0.6's Docker setup and Admin → Updates → Update now:** nothing to do. 0.6's updater keeps its compose
+file and starts 0.7 in it. 0.7 finds the 0.6 database at `/config/simpleapb.db`, keeps its own data beside it in
+`/config/simpleapb-0.7`, and on its first start brings the accounts (with their passwords) over at once and the
+places and bookmarks once the first scan has finished. The 0.6 database is only read, so going back to 0.6 still
+works. Phones sign in again once, with the same password. (`SIMPLEAPB_LEGACY_DB` points elsewhere; it's
+only used while 0.7 has no accounts.)
+
+**By hand,** to bring accounts, places and bookmarks over from a 0.6 SQLite database:
 
 1. Stop the 0.6 server and copy its database file (`simpleapb.db` in its data folder).
 2. Start 0.7 with the same library and let the first scan finish (`simpleapb scan` waits for it).

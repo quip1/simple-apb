@@ -94,3 +94,4 @@ always ends in the same state. Bookmark ids are made by the device (a UUID). A d
 ## Health
 
 `GET /api/health` → `{"ok": true, "version", "server_time"}`. Open; used by the app to check an address.
+Also answered at `GET /api/v1/health`, 0.6's address, for 0.6 compose files' healthchecks.

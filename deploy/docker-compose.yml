@@ -8,7 +8,7 @@
 #   4. In the Android app, sign in with http://THIS-MACHINE:8080
 #
 # Updating: git pull, then step 2 again. The database migrates itself and a
-# backup is taken every day (data/backups, the last 7 kept).
+# backup is taken every day (backups/ in the data volume, the last 7 kept).
 
 services:
   simpleapb:
@@ -25,4 +25,9 @@ services:
     volumes:
       # The library is mounted read-only: the server never changes your files.
       - ${LIBRARY:?set LIBRARY to your audiobook folder}:/library:ro
-      - ./data:/data
+      # A named volume, so it belongs to the server's user from the start
+      # (a folder Docker creates for a bind mount belongs to root).
+      - data:/data
+
+volumes:
+  data:

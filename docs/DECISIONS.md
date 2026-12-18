@@ -1,7 +1,7 @@
 # Decisions
 
 Short records of the choices behind 0.7. Decisions ADR-0001 to ADR-0059 belong to the 0.6 design and live in
-git history (tag `legacy-0.6.5`, `docs/DECISIONS.md`).
+git history (tag `v0.6.5`, `docs/DECISIONS.md`).
 
 ## ADR-0060 — Rebuild smaller: one server, one Android app
 
@@ -99,6 +99,26 @@ A second review, this time of every way the position could move ahead without th
 
 Skips in the app and from outside now cross from one file to the next in book time, rather than stopping at
 the end of the current file.
+
+## ADR-0070 — 0.6 updates itself to 0.7
+
+0.6's server updater (Admin → Updates → Update now) pins the new version, pulls its image and restarts it with
+0.6's compose file, rolling back if the healthcheck fails; 0.6's Android app installs the newest release's
+`simple-apb-android-X.Y.Z.apk`. So a release reaches every 0.6 install, and 0.7 has to start well in 0.6's
+setup without anyone reading anything:
+
+- The image runs as uid 10001, like 0.6, so it can read 0.6's files.
+- With no 0.7 database in `/data` (0.6's compose file doesn't mount it) and a 0.6 database at
+  `/config/simpleapb.db`, the data folder is `/config/simpleapb-0.7`: on 0.6's volume, beside the old file,
+  which is only ever read. Going back to 0.6 still works.
+- On a first start with no accounts, that database is imported: accounts at once, so phones can sign in, and
+  again after the first scan for places and bookmarks (the import matches them to scanned books and is safe to
+  repeat).
+- `GET /api/v1/health`, 0.6's healthcheck address, answers too, so the updater doesn't roll back.
+- The APK keeps the app id and is signed with 0.6's key (`release.yml` refuses to publish an unsigned one).
+
+The 0.7 compose file uses a named volume for `/data` (a bind-mount folder Docker creates belongs to root, and
+the server isn't root).
 
 ## Open questions for Jacob
 

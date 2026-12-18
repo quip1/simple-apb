@@ -5,10 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.7.0] - Unreleased
+## [0.7.0] - 2026-12-18
 
-Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The 0.6 code is tagged
-`legacy-0.6.5`.
+Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The 0.6 code is release
+`v0.6.5`.
 
 ### Changed
 
@@ -30,7 +30,9 @@ Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The
 - **No jumping ahead:** MP3s whose length ffprobe can only guess are measured exactly, so later files and
   chapters start at the right time; "next" on a headset, car or notification skips 30 seconds instead of a
   whole file, and a headset double press no longer skips at all (ADR-0069).
-- `simpleapb import-legacy` brings accounts, passwords, places and bookmarks over from a 0.6 database.
+- **Updating from 0.6:** 0.6's own Admin → Updates → Update now works. On its first start 0.7 finds the 0.6
+  database, leaves it untouched, and brings accounts (with passwords), places and bookmarks over by itself
+  (ADR-0070). `simpleapb import-legacy` does the same by hand.
 
 ### Removed
 
