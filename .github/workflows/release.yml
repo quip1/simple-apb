@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# A release. Pushing a tag vX.Y.Z (after setting versionName/versionCode in
+# A release. Pushing a tag vX.Y.Z, or publishing a release with a new tag
+# vX.Y.Z on GitHub's Releases page (after setting versionName/versionCode in
 # android/app/build.gradle.kts and dating "## [X.Y.Z]" in CHANGELOG.md)
 # builds and publishes:
 #   - the server image ghcr.io/<owner>/simple-apb-server:X.Y.Z (and X.Y, latest)
@@ -155,4 +156,10 @@ jobs:
           v="${{ needs.version.outputs.version }}"
           pre=""
           if [ "${{ needs.version.outputs.prerelease }}" = "true" ]; then pre="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" --title "Simple APB $v" --notes-file notes.md $pre dist/*
+          # The tag may come from a release made on GitHub's page: fill that one in.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Simple APB $v" --notes-file notes.md --draft=false $pre
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --title "Simple APB $v" --notes-file notes.md $pre dist/*
+          fi
