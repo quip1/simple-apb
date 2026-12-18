@@ -1,48 +1,27 @@
-# Private, never committed: the build brief (contains personal deployment details),
-# local notes, secrets.
+# Local, never committed
 .local/
-*.env
-.env*
-!.env.example
-secret.key
+.env
+deploy/data/
 
 # Go
 server/bin/
-server/coverage.out
-*.test
+*.db
+*.db-shm
+*.db-wal
 
-# Node / web
-node_modules/
-web/dist/
-web/dist-desktop/
-web/test-results/
-web/playwright-report/
-server/internal/web/dist/*
-!server/internal/web/dist/.gitkeep
-
-# Android / Gradle
-.gradle/
-.kotlin/
-**/build/
-local.properties
-*.iml
-.idea/
-captures/
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
 *.jks
 *.keystore
+*.apk
+*.aab
 
-# Tauri / Rust
-desktop/src-tauri/target/
-desktop/src-tauri/gen/
-
-# OS / editors
-.DS_Store
-Thumbs.db
+# Editors and OS
+.idea/
 .vscode/
-*.swp
-
-# Runtime data when running the server locally
-/data/
-
-# docker compose data when run from deploy/
-deploy/data/
+*.iml
+.DS_Store

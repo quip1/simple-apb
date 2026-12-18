@@ -1,219 +1,264 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+// Package metadata looks books up online to fill in what their files don't
+// say: series and position, description, year, narrator, cover. It only
+// fills gaps; a book's own tags and folder names always win.
 package metadata
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"sort"
+	"regexp"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
+	"unicode"
 
-	"github.com/quip1/simple-apb/server/internal/version"
+	"golang.org/x/text/unicode/norm"
 )
 
-// Record is book metadata as a provider describes it.
-type Record struct {
-	Title, Subtitle, Description, Publisher, Language string
-	ISBN, ASIN                                        string
-	PublishedYear                                     int
-	Authors, Narrators, Genres                        []string
-	Series, SeriesIndex                               string
-	CoverURL                                          string
-}
-
-// Candidate is a provider's record with its match score (0–1).
-type Candidate struct {
-	Provider string
-	Record
-	Score float64
-}
-
-// Query is what we know about a book when looking it up.
+// Query is what we know about a book.
 type Query struct {
-	Title, Author, ISBN, ASIN string
+	Title  string
+	Author string
 }
 
-// Provider looks books up in one online source.
+// Result is one provider's answer.
+type Result struct {
+	Title       string
+	Authors     []string
+	Narrator    string
+	Series      string
+	SeriesIndex *float64
+	Year        *int
+	Description string
+	CoverURL    string
+	Source      string
+}
+
+// Provider searches one catalog.
 type Provider interface {
 	Name() string
-	Lookup(ctx context.Context, q Query) ([]Record, error)
+	Search(ctx context.Context, q Query) ([]Result, error)
 }
 
-// errNotApplicable means the provider can't look this query up (no ASIN
-// for Audnexus, nothing to search for); it doesn't count as asked.
-var errNotApplicable = errors.New("not applicable")
+// Client is the HTTP client providers share: short timeouts, small bodies.
+var Client = &http.Client{Timeout: 20 * time.Second}
 
-// ErrRateLimited means the provider asked us to slow down; the job retries later.
-var ErrRateLimited = errors.New("metadata provider rate limit")
+const userAgent = "SimpleAPB/0.7 (+https://github.com/quip1/simple-apb)"
 
-// Endpoints are the provider base URLs (tests point them at fakes).
-type Endpoints struct {
-	OpenLibrary, OpenLibraryCovers, GoogleBooks, Audnexus string
-	Client                                                *http.Client
-}
-
-// DefaultEndpoints are the public services.
-func DefaultEndpoints() Endpoints {
-	return Endpoints{
-		OpenLibrary:       "https://openlibrary.org",
-		OpenLibraryCovers: "https://covers.openlibrary.org",
-		GoogleBooks:       "https://www.googleapis.com/books/v1",
-		Audnexus:          "https://api.audnex.us",
+func getJSON(ctx context.Context, url string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
 	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/json")
+	resp, err := Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("request: status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
-func (e Endpoints) client() *http.Client {
-	if e.Client != nil {
-		return e.Client
+// FetchCover downloads a cover image (at most 10 MB).
+func FetchCover(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch cover: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch cover: status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20+1))
+	if err != nil {
+		return nil, fmt.Errorf("fetch cover: %w", err)
+	}
+	if len(data) > 10<<20 {
+		return nil, errors.New("fetch cover: too large")
+	}
+	if ct := http.DetectContentType(data); ct != "image/jpeg" && ct != "image/png" && ct != "image/webp" {
+		return nil, fmt.Errorf("fetch cover: not an image (%s)", ct)
+	}
+	return data, nil
 }
 
-// Config chooses providers (from the instance settings).
-type Config struct {
-	OpenLibrary, GoogleBooks, Audnexus bool
-	GoogleAPIKey                       string
-	Threshold                          float64
-}
-
-// Providers returns the enabled providers. Audnexus answers ASIN lookups
-// only, so it goes first: an ASIN match is exact.
-func (e Endpoints) Providers(c Config) []Provider {
-	var out []Provider
-	hc := e.client()
-	if c.Audnexus {
-		out = append(out, &audnexus{base: e.Audnexus, hc: hc, limit: limiterFor("audnexus", 1100*time.Millisecond)})
+// Lookup asks each provider in turn and returns the first confident match,
+// or nil if nobody has the book. It returns an error only when every
+// provider failed to answer, so the caller can try again later.
+func Lookup(ctx context.Context, providers []Provider, q Query) (*Result, error) {
+	if strings.TrimSpace(q.Title) == "" {
+		return nil, nil
 	}
-	if c.GoogleBooks {
-		out = append(out, &googleBooks{base: e.GoogleBooks, key: c.GoogleAPIKey, hc: hc, limit: limiterFor("google", 250*time.Millisecond)})
-	}
-	if c.OpenLibrary {
-		out = append(out, &openLibrary{base: e.OpenLibrary, covers: e.OpenLibraryCovers, hc: hc, limit: limiterFor("openlibrary", 500*time.Millisecond)})
-	}
-	return out
-}
-
-// Search asks every provider and returns their records scored against q,
-// best first. It fails only if every provider failed (so a job retries).
-func Search(ctx context.Context, providers []Provider, q Query) ([]Candidate, error) {
-	var (
-		out   []Candidate
-		errs  []error
-		asked int
-	)
+	var errs []error
 	for _, p := range providers {
-		recs, err := p.Lookup(ctx, q)
-		if errors.Is(err, errNotApplicable) {
-			continue
-		}
-		asked++
+		results, err := p.Search(ctx, q)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Name(), err))
 			continue
 		}
-		for _, r := range recs {
-			out = append(out, Candidate{Provider: p.Name(), Record: r, Score: Score(q, r)})
+		if best := pick(q, results); best != nil {
+			best.Source = p.Name()
+			return best, nil
 		}
 	}
-	if asked > 0 && len(errs) == asked {
+	if len(errs) == len(providers) && len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
-	return out, nil
+	return nil, nil
 }
 
-// ── HTTP helpers ──
-
-var userAgent = "SimpleAPB/" + version.Version + " (+https://github.com/quip1/simple-apb)"
-
-// limiter spaces requests to one provider across the whole process.
-type limiter struct {
-	mu   sync.Mutex
-	next time.Time
-	gap  time.Duration
-}
-
-var (
-	limitersMu sync.Mutex
-	limiters   = map[string]*limiter{}
-)
-
-func limiterFor(name string, gap time.Duration) *limiter {
-	limitersMu.Lock()
-	defer limitersMu.Unlock()
-	if l, ok := limiters[name]; ok {
-		return l
-	}
-	l := &limiter{gap: gap}
-	limiters[name] = l
-	return l
-}
-
-func (l *limiter) wait(ctx context.Context) error {
-	l.mu.Lock()
-	now := time.Now()
-	at := l.next
-	if at.Before(now) {
-		at = now
-	}
-	l.next = at.Add(l.gap)
-	l.mu.Unlock()
-	if d := time.Until(at); d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-		}
-	}
-	return nil
-}
-
-// getJSON fetches a URL; 404 returns (false, nil), 429/503 ErrRateLimited.
-func getJSON(ctx context.Context, hc *http.Client, l *limiter, url string, dest any) (bool, error) {
-	if err := l.wait(ctx); err != nil {
-		return false, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
-	res, err := hc.Do(req)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = res.Body.Close() }()
-	switch {
-	case res.StatusCode == http.StatusNotFound:
-		return false, nil
-	case res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable:
-		return false, ErrRateLimited
-	case res.StatusCode != http.StatusOK:
-		return false, fmt.Errorf("HTTP %d", res.StatusCode)
-	}
-	if err := decodeLimited(res, dest); err != nil {
-		return false, fmt.Errorf("decode: %w", err)
-	}
-	return true, nil
-}
-
-func trimAll(ss []string) []string {
-	out := make([]string, 0, len(ss))
-	seen := map[string]bool{}
-	for _, s := range ss {
-		s = strings.TrimSpace(s)
-		if s == "" || seen[strings.ToLower(s)] {
+// pick returns the result that matches the query best, if it matches well
+// enough to trust. A wrong match would fill a book with someone else's
+// description, so this errs towards no match.
+func pick(q Query, results []Result) *Result {
+	var best *Result
+	bestScore := 0.0
+	qa := normalize(q.Author)
+	for i := range results {
+		r := &results[i]
+		ts := titleScore(q.Title, r.Title)
+		if ts < 0.8 {
 			continue
 		}
-		seen[strings.ToLower(s)] = true
-		out = append(out, s)
+		score := ts
+		if qa != "" {
+			if !authorMatches(qa, r.Authors) {
+				continue
+			}
+			score++
+		} else if ts < 1 {
+			continue // with no author to check, only an exact title will do
+		}
+		if score > bestScore {
+			best, bestScore = r, score
+		}
 	}
-	return out
+	return best
+}
+
+func titleScore(a, b string) float64 {
+	na, nb := normalize(mainTitle(a)), normalize(mainTitle(b))
+	if na == "" || nb == "" {
+		return 0
+	}
+	if na == nb {
+		return 1
+	}
+	if strings.Contains(nb, na) || strings.Contains(na, nb) {
+		short, long := len(na), len(nb)
+		if short > long {
+			short, long = long, short
+		}
+		if float64(short)/float64(long) >= 0.5 {
+			return 0.85
+		}
+	}
+	ta, tb := strings.Fields(na), strings.Fields(nb)
+	set := map[string]bool{}
+	for _, w := range ta {
+		set[w] = true
+	}
+	inter := 0
+	for _, w := range tb {
+		if set[w] {
+			inter++
+		}
+	}
+	union := len(ta) + len(tb) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+func authorMatches(qa string, authors []string) bool {
+	qWords := strings.Fields(qa)
+	for _, a := range authors {
+		na := normalize(a)
+		for _, w := range strings.Fields(na) {
+			for _, qw := range qWords {
+				if len(w) > 2 && w == qw {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// mainTitle drops a subtitle: "Mistborn: The Final Empire" -> "Mistborn".
+// Only when what's left is long enough to still identify the book.
+func mainTitle(s string) string {
+	if i := strings.IndexAny(s, ":("); i >= 4 {
+		return s[:i]
+	}
+	return s
+}
+
+var reNonWord = regexp.MustCompile(`[^\p{L}\p{N}]+`)
+
+func normalize(s string) string {
+	s = norm.NFKD.String(strings.ToLower(s))
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = reNonWord.ReplaceAllString(s, " ")
+	words := strings.Fields(s)
+	out := words[:0]
+	for _, w := range words {
+		if w != "the" && w != "a" && w != "an" && w != "unabridged" {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+var reHTML = regexp.MustCompile(`<[^>]*>`)
+
+// plainText strips HTML from a provider's description.
+func plainText(s string) string {
+	s = strings.NewReplacer("<br>", "\n", "<br/>", "\n", "<br />", "\n", "</p>", "\n\n").Replace(s)
+	s = reHTML.ReplaceAllString(s, "")
+	s = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", "\"", "&#39;", "'", "&nbsp;", " ").Replace(s)
+	return strings.TrimSpace(s)
+}
+
+func parseFloat(s string) *float64 {
+	m := regexp.MustCompile(`\d+(?:\.\d+)?`).FindString(s)
+	if m == "" {
+		return nil
+	}
+	f, err := strconv.ParseFloat(m, 64)
+	if err != nil {
+		return nil
+	}
+	return &f
+}
+
+func parseYear(s string) *int {
+	if len(s) < 4 {
+		return nil
+	}
+	y, err := strconv.Atoi(s[:4])
+	if err != nil || y < 1000 || y > 3000 {
+		return nil
+	}
+	return &y
 }
