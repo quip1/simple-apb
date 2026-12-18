@@ -21,6 +21,7 @@ type probe struct {
 	Chapters   []probeChapter
 	HasCover   bool
 	HasAudio   bool
+	Estimated  bool // ffprobe guessed the length from the bitrate
 }
 
 type probeChapter struct {
@@ -60,14 +61,51 @@ func secondsToMS(s string) int64 {
 func probeFile(ctx context.Context, ffprobe, path string) (probe, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json",
+	// Warnings on: "Estimating duration from bitrate" is how ffprobe says
+	// the length is a guess (variable-bitrate MP3 or AAC with no header).
+	cmd := exec.CommandContext(ctx, ffprobe, "-v", "warning", "-print_format", "json",
 		"-show_format", "-show_streams", "-show_chapters", "--", path)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		return probe{}, fmt.Errorf("ffprobe %s: %w: %s", path, err, strings.TrimSpace(firstLine(stderr.String())))
 	}
-	return parseProbe(stdout.Bytes())
+	p, err := parseProbe(stdout.Bytes())
+	p.Estimated = strings.Contains(stderr.String(), "Estimating duration from bitrate")
+	return p, err
+}
+
+// measureDuration finds a file's exact length by reading every audio packet
+// without decoding (about a second for an hour of MP3). Used when ffprobe
+// only guessed: a guess can be off by many minutes, which would put every
+// later file of the book, and so the place, at the wrong time.
+func measureDuration(ctx context.Context, ffmpeg, path string) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-nostdin", "-i", path,
+		"-map", "0:a:0", "-c", "copy", "-f", "null", "-progress", "pipe:1", "-")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return 0, fmt.Errorf("measure %s: %w: %s", path, err, firstLine(stderr.String()))
+	}
+	return parseProgress(stdout.String())
+}
+
+// parseProgress reads the last out_time_us from ffmpeg's -progress output.
+func parseProgress(out string) (int64, error) {
+	var us int64 = -1
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "out_time_us="); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				us = n
+			}
+		}
+	}
+	if us <= 0 {
+		return 0, fmt.Errorf("no length in ffmpeg progress output")
+	}
+	return (us + 500) / 1000, nil
 }
 
 func parseProbe(data []byte) (probe, error) {

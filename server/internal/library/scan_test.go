@@ -241,3 +241,43 @@ func keys(m map[string]store.Book) []string {
 	}
 	return out
 }
+
+// A variable-bitrate MP3 with no length header makes ffprobe guess, and the
+// guess can be minutes out. Every later file's start, and so every place in
+// it, depends on the lengths being exact.
+func TestScanMeasuresGuessedLengths(t *testing.T) {
+	root := t.TempDir()
+	testaudio.VBRNoHeader(t, filepath.Join(root, "A/Book/1.mp3"), 20)
+	testaudio.VBRNoHeader(t, filepath.Join(root, "A/Book/2.mp3"), 20)
+	sc := newTestScanner(t, root)
+	if err := sc.Scan(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := sc.Store
+	books, err := st.ListBooks(context.Background())
+	if err != nil || len(books) != 1 {
+		t.Fatalf("books %v %v", books, err)
+	}
+	b, err := st.GetBook(context.Background(), books[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range b.Files {
+		if f.DurationMS < 19_900 || f.DurationMS > 20_100 {
+			t.Errorf("%s: length %dms, want about 20000", f.Path, f.DurationMS)
+		}
+	}
+	if b.Chapters[1].StartMS < 19_900 || b.Chapters[1].StartMS > 20_100 {
+		t.Errorf("second file starts at %dms, want about 20000", b.Chapters[1].StartMS)
+	}
+}
+
+func TestParseProgress(t *testing.T) {
+	ms, err := parseProgress("out_time_us=1000\nprogress=continue\nout_time_us=600006531\nout_time=00:10:00.006531\nprogress=end\n")
+	if err != nil || ms != 600007 {
+		t.Fatalf("got %d %v", ms, err)
+	}
+	if _, err := parseProgress("progress=end\n"); err == nil {
+		t.Fatal("want an error with no length")
+	}
+}

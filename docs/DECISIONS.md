@@ -78,6 +78,28 @@ Three ways a place could still be lost or jump, found by reviewing 0.7 against 0
 - **A phone clock that's wrong.** Each sync measures the server's clock against the middle of the round trip and
   stamps places with the corrected time, so a slow clock doesn't make a phone's places lose.
 
+## ADR-0069 — Nothing jumps the place forward
+
+A second review, this time of every way the position could move ahead without the listener asking:
+
+- **Guessed file lengths.** ffprobe guesses the length of a variable-bitrate MP3 (or raw AAC) with no length
+  header from its opening bitrate, and the guess can be off by many minutes: a 10-minute test file read as 19.
+  A book's timeline puts each file after the lengths of those before it, so one bad guess moved every later
+  place, chapter and the progress bar, and crossing into the next file leapt ahead. When ffprobe says it
+  guessed, the scanner now measures the file exactly by reading its packets without decoding
+  (`library.measureDuration`, about a second an hour).
+- **"Next" from outside the app.** Media3 maps the notification's, a car's or a Bluetooth headset's "next" to
+  the next media item, which is the next *file*: in a folder of MP3s, up to an hour ahead. A single-button
+  headset's double press is "next" too, so a fumbled pause did it. Now "next" and "previous" are skips of 30 s
+  forward and 10 s back in book time (`BookPlayer`), and a headset's play/pause button only plays and pauses.
+- **Positions past a file's end.** If a file plays a little longer than its known length, the extra time is
+  counted as that file's end rather than as a point inside the next file (`Timeline.bookPosition`).
+- **Saves out of order.** Two saves a moment apart (a pause just after a seek) could finish in the wrong
+  order and leave the older position as the newest; place saves now run one at a time.
+
+Skips in the app and from outside now cross from one file to the next in book time, rather than stopping at
+the end of the current file.
+
 ## Open questions for Jacob
 
 | # | Question | Current choice |

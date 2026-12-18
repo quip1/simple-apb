@@ -27,7 +27,7 @@ only marked `missing`, so a place survives a disk that didn't mount or a folder 
 
 Walk the library → group audio files into books (`.m4b` = one book; a folder of other audio = one book) →
 skip books whose files are unchanged (size + mtime signature) or changed in the last minute → ffprobe the rest
-→ tags, then folder names (`Author/Series/03 - Title`) → save → mark books not found as missing (unless the
+(and, where ffprobe only guessed a file's length, measure it exactly; ADR-0069) → tags, then folder names (`Author/Series/03 - Title`) → save → mark books not found as missing (unless the
 whole library looks empty) → look up books not yet looked up, one a second.
 
 ## Android (`android/`)
@@ -43,7 +43,7 @@ One module, package `org.simpleapb.app`.
 | `data/ApiClient.kt` | OkHttp + kotlinx.serialization; `AuthInterceptor` adds the token to requests to the server only |
 | `sync/SyncWorker.kt` | WorkManager: sends unsent places/bookmarks, retries with backoff, every 30 min too |
 | `sync/DownloadWorker.kt` | Resumable downloads to `filesDir/books/<id>/`, size-checked before use |
-| `player/PlaybackService.kt` | Media3 `MediaSessionService`: one ExoPlayer, notification, lock screen, headset; saves places |
+| `player/PlaybackService.kt` | Media3 `MediaSessionService`: one ExoPlayer, notification, lock screen, headset; saves places; "next"/"previous" from outside are 30 s / 10 s skips in book time (ADR-0069) |
 | `player/PlayerConnection.kt` | The screens' `MediaController`, in book time; sleep timer |
 | `ui/` | Compose screens: sign-in, library (Home / Authors / Series / All), book, player, settings |
 

@@ -128,6 +128,7 @@ class PlayerConnection(private val context: Context) {
                                     Bundle().apply {
                                         putLong(PlaybackService.EXTRA_OFFSET, timeline.offsets[i])
                                         putLong(PlaybackService.EXTRA_TOTAL, timeline.total)
+                                        putLong(PlaybackService.EXTRA_FILE, f.durationMs)
                                     },
                                 )
                                 .build(),

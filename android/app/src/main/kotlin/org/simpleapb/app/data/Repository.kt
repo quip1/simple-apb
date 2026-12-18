@@ -196,14 +196,19 @@ class Repository(
      * Records a place. Called by the player whenever the position has really
      * moved; the time is when the listener was there, not when it's sent.
      */
-    suspend fun savePlace(bookId: String, positionMs: Long, finished: Boolean) {
-        val old = dao.place(bookId)
-        if (old != null && old.positionMs == positionMs && old.finished == finished) return
-        // Never write a time older than the stored one (a clock that jumped back).
-        val now = maxOf(now(), (old?.updatedAt ?: 0) + 1)
-        dao.upsertPlace(PlaceEntity(bookId, positionMs, finished, now, prefs.deviceName, dirty = true))
-        SyncWorker.runSoon(context)
-    }
+    // One place save at a time, so two saves close together (a pause right
+    // after a seek) can't land in the wrong order and leave the older position.
+    private val placeLock = Mutex()
+
+    suspend fun savePlace(bookId: String, positionMs: Long, finished: Boolean): Unit =
+        placeLock.withLock {
+            val old = dao.place(bookId)
+            if (old != null && old.positionMs == positionMs && old.finished == finished) return@withLock
+            // Never write a time older than the stored one (a clock that jumped back).
+            val now = maxOf(now(), (old?.updatedAt ?: 0) + 1)
+            dao.upsertPlace(PlaceEntity(bookId, positionMs, finished, now, prefs.deviceName, dirty = true))
+            SyncWorker.runSoon(context)
+        }
 
     /**
      * Called as playback starts: syncs (for at most 3 seconds, so offline

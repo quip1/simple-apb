@@ -79,3 +79,23 @@ func File(t testing.TB, path string, secs int, tags map[string]string, chapters 
 		t.Fatalf("ffmpeg %v: %v\n%s", args, err, out)
 	}
 }
+
+// VBRNoHeader writes an MP3 that ffprobe can only guess the length of:
+// quiet then loud (so the bitrate climbs) and no Xing header. secs is the
+// true length; ffprobe's guess comes out much longer.
+func VBRNoHeader(t testing.TB, path string, secs int) {
+	t.Helper()
+	Need(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	half := secs / 2
+	out, err := exec.Command("ffmpeg", "-v", "error", "-y",
+		"-f", "lavfi", "-i", fmt.Sprintf("anullsrc=r=44100:cl=mono:d=%d", half),
+		"-f", "lavfi", "-i", fmt.Sprintf("anoisesrc=r=44100:a=0.5:d=%d", secs-half),
+		"-filter_complex", "[0][1]concat=n=2:v=0:a=1",
+		"-c:a", "libmp3lame", "-q:a", "2", "-write_xing", "0", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("make VBR mp3: %v\n%s", err, out)
+	}
+}

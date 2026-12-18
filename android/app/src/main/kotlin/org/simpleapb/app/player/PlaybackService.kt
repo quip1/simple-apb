@@ -4,10 +4,15 @@ package org.simpleapb.app.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.view.KeyEvent
+import androidx.annotation.OptIn
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -25,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.simpleapb.app.App
+import org.simpleapb.app.data.Timeline
 import org.simpleapb.app.ui.MainActivity
 
 /**
@@ -35,7 +41,13 @@ import org.simpleapb.app.ui.MainActivity
  *
  * It saves the place every 10 seconds while playing, and on pause, seek and
  * stop, but only when the position has actually moved.
+ *
+ * Nothing outside the app can jump a whole file: "next" and "previous" from
+ * the notification, a car or a headset skip 30 seconds forward and 10 back in
+ * book time, and a headset's single button only plays and pauses (Media3
+ * would otherwise take a double press as "next").
  */
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -53,7 +65,7 @@ class PlaybackService : MediaSessionService() {
             DefaultExtractorsFactory()
                 .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
                 .setConstantBitrateSeekingEnabled(true)
-        val player =
+        val exo =
             ExoPlayer.Builder(this)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, extractors))
                 .setAudioAttributes(
@@ -65,7 +77,8 @@ class PlaybackService : MediaSessionService() {
                 .setSeekBackIncrementMs(10_000)
                 .setSeekForwardIncrementMs(30_000)
                 .build()
-        player.setPlaybackSpeed(app.prefs.speed)
+        exo.setPlaybackSpeed(app.prefs.speed)
+        val player = BookPlayer(exo)
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -96,7 +109,25 @@ class PlaybackService : MediaSessionService() {
                 Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-        session = MediaSession.Builder(this, player).setSessionActivity(open).build()
+        session =
+            MediaSession.Builder(this, player)
+                .setSessionActivity(open)
+                .setCallback(
+                    object : MediaSession.Callback {
+                        override fun onMediaButtonEvent(
+                            session: MediaSession,
+                            controllerInfo: MediaSession.ControllerInfo,
+                            intent: Intent,
+                        ): Boolean {
+                            val key = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) ?: return false
+                            if (key.keyCode != KeyEvent.KEYCODE_HEADSETHOOK && key.keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) return false
+                            if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) {
+                                if (player.isPlaying) player.pause() else resumePlayback(player)
+                            }
+                            return true
+                        }
+                    },
+                ).build()
         Sleep.attach(player)
     }
 
@@ -120,10 +151,9 @@ class PlaybackService : MediaSessionService() {
         val target = App.instance.repo.reconcileOnPlay(bookId, pos) ?: return
         val now = player.currentMediaItem ?: return
         if (now.mediaId.substringBefore('/') != bookId) return // the book changed meanwhile
-        val offsets = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaMetadata.extras?.getLong(EXTRA_OFFSET) ?: 0L }
-        val index = offsets.indexOfLast { target >= it }.coerceAtLeast(0)
+        val (index, inFile) = timelineOf(player).locate(target)
         lastSaved = bookId to target
-        player.seekTo(index, target - offsets[index])
+        player.seekTo(index, inFile)
     }
 
     private fun stopTicker() {
@@ -167,15 +197,72 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val EXTRA_OFFSET = "offset_ms"
         const val EXTRA_TOTAL = "total_ms"
+        const val EXTRA_FILE = "file_ms"
 
         /** (book id, position in the book, book length) for an item and a position in it. */
         fun bookPosition(item: MediaItem, inFileMs: Long): Triple<String, Long, Long>? {
             val bookId = item.mediaId.substringBefore('/', "").ifEmpty { return null }
             val extras = item.mediaMetadata.extras ?: return null
             val total = extras.getLong(EXTRA_TOTAL)
-            val pos = (extras.getLong(EXTRA_OFFSET) + inFileMs.coerceAtLeast(0)).coerceAtMost(total)
+            // Held inside this file's length, like Timeline.bookPosition.
+            val inFile = inFileMs.coerceIn(0, extras.getLong(EXTRA_FILE, Long.MAX_VALUE))
+            val pos = (extras.getLong(EXTRA_OFFSET) + inFile).coerceAtMost(total)
             return Triple(bookId, pos, total)
         }
+
+        /** The loaded book's files as a timeline, from the items' extras. */
+        fun timelineOf(player: Player): Timeline =
+            Timeline((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaMetadata.extras?.getLong(EXTRA_FILE) ?: 0L })
+
+        private fun resumePlayback(player: Player) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+        }
+    }
+}
+
+/**
+ * The player as the outside world sees it. Every skip is in book time, so it
+ * crosses from one file to the next properly, and "next" and "previous" are
+ * skips rather than jumps to the next file, which in a folder of MP3s could
+ * be an hour ahead.
+ */
+@OptIn(UnstableApi::class)
+private class BookPlayer(player: Player) : ForwardingPlayer(player) {
+    private val extra =
+        Player.Commands.Builder().addAll(
+            COMMAND_SEEK_TO_NEXT,
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_PREVIOUS,
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            COMMAND_SEEK_FORWARD,
+            COMMAND_SEEK_BACK,
+        ).build()
+
+    private fun loaded() = mediaItemCount > 0
+
+    override fun getAvailableCommands(): Player.Commands =
+        if (!loaded()) super.getAvailableCommands() else super.getAvailableCommands().buildUpon().addAll(extra).build()
+
+    override fun isCommandAvailable(command: Int): Boolean = (loaded() && extra.contains(command)) || super.isCommandAvailable(command)
+
+    override fun seekForward() = skip(seekForwardIncrement)
+
+    override fun seekBack() = skip(-seekBackIncrement)
+
+    override fun seekToNext() = skip(seekForwardIncrement)
+
+    override fun seekToNextMediaItem() = skip(seekForwardIncrement)
+
+    override fun seekToPrevious() = skip(-seekBackIncrement)
+
+    override fun seekToPreviousMediaItem() = skip(-seekBackIncrement)
+
+    private fun skip(deltaMs: Long) {
+        val item = currentMediaItem ?: return
+        val (_, pos, _) = PlaybackService.bookPosition(item, currentPosition) ?: return
+        val (index, inFile) = PlaybackService.timelineOf(this).skip(pos, deltaMs)
+        seekTo(index, inFile)
     }
 }
 

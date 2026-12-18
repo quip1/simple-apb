@@ -111,6 +111,13 @@ class LogicTest {
         assertEquals(2 to 500L, t.locate(99999))
         assertEquals(2600, t.bookPosition(1, 1600))
         assertEquals(0 to 0L, Timeline(emptyList()).locate(10))
+        // A file that plays longer than its known length stays in that file.
+        assertEquals(1000, t.bookPosition(0, 1500))
+        // Skips cross files in book time and stop at the ends.
+        assertEquals(1 to 500L, t.skip(900, 600))
+        assertEquals(0 to 400L, t.skip(1100, -700))
+        assertEquals(2 to 500L, t.skip(3000, 30_000))
+        assertEquals(0 to 0L, t.skip(100, -10_000))
     }
 
     @Test fun chapterIndex() {

@@ -18,8 +18,17 @@ class Timeline(durations: List<Long>) {
         return 0 to 0L
     }
 
+    /**
+     * The book position for a time in a file. The time is held inside that
+     * file's known length: if the real file runs a little longer, the extra
+     * seconds count as the file's end rather than as a point in the next file,
+     * which would be ahead of where you really are.
+     */
     fun bookPosition(index: Int, inFileMs: Long): Long =
-        if (index !in offsets.indices) 0 else (offsets[index] + inFileMs.coerceAtLeast(0)).coerceAtMost(total)
+        if (index !in offsets.indices) 0 else offsets[index] + inFileMs.coerceIn(0, durations[index])
+
+    /** Where a skip of deltaMs from a book position lands: a file and a time in it. */
+    fun skip(fromMs: Long, deltaMs: Long): Pair<Int, Long> = locate((fromMs + deltaMs).coerceIn(0, total))
 }
 
 /** The chapter at a book position, or -1. */

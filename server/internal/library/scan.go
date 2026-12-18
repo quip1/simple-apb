@@ -365,9 +365,17 @@ func (s *Scanner) fingerprint(c *candidate, now time.Time) error {
 func (s *Scanner) importBook(ctx context.Context, c candidate, prev *store.Book) error {
 	probes := make([]probe, len(c.files))
 	for i, f := range c.files {
-		p, err := probeFile(ctx, s.FFprobe, filepath.Join(s.Root, filepath.FromSlash(f)))
+		full := filepath.Join(s.Root, filepath.FromSlash(f))
+		p, err := probeFile(ctx, s.FFprobe, full)
 		if err != nil {
 			return err
+		}
+		if p.Estimated && p.HasAudio {
+			ms, err := measureDuration(ctx, s.FFmpeg, full)
+			if err != nil {
+				return err
+			}
+			p.DurationMS = ms
 		}
 		if !p.HasAudio || p.DurationMS <= 0 {
 			return fmt.Errorf("%s has no playable audio", f)
