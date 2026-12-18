@@ -21,7 +21,8 @@ Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The
   repeats and late arrivals are harmless (ADR-0061).
 - **Sign-in:** one long-lived token per device, no refresh step (ADR-0063). Accounts are managed with
   `simpleapb user …` (ADR-0065).
-- **Android:** rebuilt as one small app: library tabs for Listening, Authors (series in order), Series and All
+- **Android:** rebuilt as one small app: a Home page with the books you're in the middle of
+  (the latest as a big card, the rest as covers; one tap resumes from your place), library tabs for Authors (series in order), Series and All
   (sort by author, series, title, added, recent or read status), downloads, player with chapters, speed, sleep
   timer and bookmarks, all working offline (ADR-0067).
 - **Your place:** pressing play after listening on another device starts from that device's place instead of

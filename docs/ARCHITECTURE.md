@@ -45,7 +45,7 @@ One module, package `org.simpleapb.app`.
 | `sync/DownloadWorker.kt` | Resumable downloads to `filesDir/books/<id>/`, size-checked before use |
 | `player/PlaybackService.kt` | Media3 `MediaSessionService`: one ExoPlayer, notification, lock screen, headset; saves places |
 | `player/PlayerConnection.kt` | The screens' `MediaController`, in book time; sleep timer |
-| `ui/` | Compose screens: sign-in, library (Listening / Authors / Series / All), book, player, settings |
+| `ui/` | Compose screens: sign-in, library (Home / Authors / Series / All), book, player, settings |
 
 ### Places
 

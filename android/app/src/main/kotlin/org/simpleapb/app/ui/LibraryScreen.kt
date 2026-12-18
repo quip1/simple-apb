@@ -95,7 +95,7 @@ fun LibraryScreen(
                 else -> {}
             }
             PrimaryTabRow(selectedTabIndex = tab) {
-                listOf(R.string.tab_listening, R.string.tab_authors, R.string.tab_series, R.string.tab_all).forEachIndexed { i, label ->
+                listOf(R.string.tab_home, R.string.tab_authors, R.string.tab_series, R.string.tab_all).forEachIndexed { i, label ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(stringResource(label)) })
                 }
             }
@@ -154,7 +154,7 @@ fun LibraryScreen(
                             },
                         )
                     when (tab) {
-                        0 -> Flat(Sorting.listening(shown), empty, openBook)
+                        0 -> HomeTab(Sorting.listening(shown), empty, openBook, openPlayer)
                         1 -> Grouped(Sorting.byAuthorGroups(shown, unknown), empty, showAuthor = false, openBook)
                         2 -> Grouped(Sorting.bySeriesGroups(shown), empty, showAuthor = true, openBook)
                         else -> Flat(Sorting.sort(shown, sort), empty, openBook)

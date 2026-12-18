@@ -23,7 +23,12 @@
 
     <!-- Library -->
     <string name="library">Library</string>
-    <string name="tab_listening">Listening</string>
+    <string name="tab_home">Home</string>
+    <string name="continue_listening">Continue listening</string>
+    <string name="also_listening">Also in progress</string>
+    <string name="resume_book">Resume %1$s</string>
+    <string name="book_details">Details of %1$s</string>
+    <string name="cant_play_offline">This book can\'t play right now: open it online once, or download it.</string>
     <string name="tab_authors">Authors</string>
     <string name="tab_series">Series</string>
     <string name="tab_all">All</string>
