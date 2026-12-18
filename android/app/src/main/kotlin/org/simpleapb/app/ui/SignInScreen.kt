@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -104,7 +105,7 @@ fun SignInScreen(onDone: () -> Unit) {
         AlertDialog(
             onDismissRequest = { result = null },
             title = { Text(stringResource(R.string.other_account_title)) },
-            text = { Text(stringResource(R.string.other_account_body, other.count)) },
+            text = { Text(pluralStringResource(R.plurals.other_account_body, other.count, other.count)) },
             confirmButton = { TextButton(onClick = { result = null; go(discard = true) }) { Text(stringResource(R.string.sign_in_anyway)) } },
             dismissButton = { TextButton(onClick = { result = null }) { Text(stringResource(R.string.cancel)) } },
         )

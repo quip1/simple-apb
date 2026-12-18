@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -162,7 +163,7 @@ fun PlayerScreen(back: () -> Unit) {
                     }
                     DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
                         listOf(15, 30, 45, 60).forEach { m ->
-                            DropdownMenuItem(text = { Text(stringResource(R.string.sleep_minutes, m)) }, onClick = {
+                            DropdownMenuItem(text = { Text(pluralStringResource(R.plurals.sleep_minutes, m, m)) }, onClick = {
                                 player.sleepMinutes(m)
                                 sleepMenu = false
                             })

@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -80,7 +81,7 @@ fun SettingsScreen(back: () -> Unit, signIn: () -> Unit) {
                     if (lastSync == 0L) stringResource(R.string.never) else DateUtils.getRelativeTimeSpanString(lastSync).toString(),
                 ),
             )
-            Text(if (unsent > 0) stringResource(R.string.unsent, unsent) else stringResource(R.string.all_sent))
+            Text(if (unsent > 0) pluralStringResource(R.plurals.unsent, unsent, unsent) else stringResource(R.string.all_sent))
             Button(
                 enabled = signedIn && !syncing,
                 onClick = {
