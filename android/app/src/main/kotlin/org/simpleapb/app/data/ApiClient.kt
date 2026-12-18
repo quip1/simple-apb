@@ -71,9 +71,9 @@ class ApiClient(
     companion object {
         /** Tidies what the user typed: adds http:// if there's no scheme, drops a trailing slash. */
         fun normalizeServer(input: String): String? {
-            var s = input.trim().trimEnd('/')
-            if (s.isEmpty()) return null
+            var s = input.trim()
             if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) s = "http://$s"
+            if (s.substringAfter("://").trim('/').isEmpty()) return null
             return s.toHttpUrlOrNull()?.toString()?.trimEnd('/')
         }
     }
