@@ -96,6 +96,7 @@ data class SyncRequest(
 data class SyncResponse(
     val progress: List<ApiProgress> = emptyList(),
     val bookmarks: List<ApiBookmark> = emptyList(),
+    @SerialName("server_time") val serverTime: Long = 0,
 )
 
 @Serializable data class ApiErrorBody(val code: String = "", val message: String = "")

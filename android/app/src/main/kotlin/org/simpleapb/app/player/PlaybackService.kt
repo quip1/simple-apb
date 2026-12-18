@@ -12,6 +12,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import kotlinx.coroutines.CoroutineScope
@@ -44,9 +46,16 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = App.instance
         val dataSource = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(app.http))
+        // Exact seeking. Variable-bitrate MP3s without a seek table otherwise
+        // get an estimated jump that can land minutes off in a long file,
+        // and that wrong spot would then be saved as the place.
+        val extractors =
+            DefaultExtractorsFactory()
+                .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+                .setConstantBitrateSeekingEnabled(true)
         val player =
             ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource, extractors))
                 .setAudioAttributes(
                     AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(),
                     true,
@@ -60,8 +69,15 @@ class PlaybackService : MediaSessionService() {
         player.addListener(
             object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) startTicker() else stopTicker()
-                    savePlace()
+                    // No save as playback starts: the player may still be at an
+                    // old place that the newer one from another device should
+                    // replace (see startTicker).
+                    if (isPlaying) {
+                        startTicker()
+                    } else {
+                        stopTicker()
+                        savePlace()
+                    }
                 }
 
                 override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -88,11 +104,26 @@ class PlaybackService : MediaSessionService() {
         ticker?.cancel()
         ticker =
             scope.launch {
+                reconcile()
                 while (isActive) {
                     delay(10_000)
                     savePlace()
                 }
             }
+    }
+
+    /** Jumps to a newer place from another device before this one saves anything. */
+    private suspend fun reconcile() {
+        val player = session?.player ?: return
+        val item = player.currentMediaItem ?: return
+        val (bookId, pos, _) = bookPosition(item, player.currentPosition) ?: return
+        val target = App.instance.repo.reconcileOnPlay(bookId, pos) ?: return
+        val now = player.currentMediaItem ?: return
+        if (now.mediaId.substringBefore('/') != bookId) return // the book changed meanwhile
+        val offsets = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaMetadata.extras?.getLong(EXTRA_OFFSET) ?: 0L }
+        val index = offsets.indexOfLast { target >= it }.coerceAtLeast(0)
+        lastSaved = bookId to target
+        player.seekTo(index, target - offsets[index])
     }
 
     private fun stopTicker() {

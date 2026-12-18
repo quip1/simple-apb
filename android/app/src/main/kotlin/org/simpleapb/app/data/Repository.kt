@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import okhttp3.Request
 import org.simpleapb.app.sync.DownloadWorker
@@ -51,6 +52,13 @@ class Repository(
         }
 
     val unsentPlaces: Flow<Int> = dao.dirtyPlaceCount()
+
+    /**
+     * The time now on the server's clock (as best we know it), used for
+     * every place and bookmark so a phone whose clock is off doesn't lose
+     * arguments it should win, or win ones it should lose.
+     */
+    fun now(): Long = System.currentTimeMillis() + prefs.clockOffset
 
     /** Records the outcome of a server call. */
     private fun <T> track(result: Result<T>): Result<T> {
@@ -169,6 +177,7 @@ class Repository(
             remote {
                 val places = dao.dirtyPlaces()
                 val marks = dao.dirtyBookmarks()
+                val sentAt = System.currentTimeMillis()
                 val resp =
                     api.sync(
                         SyncRequest(
@@ -177,6 +186,7 @@ class Repository(
                             bookmarks = marks.map { ApiBookmark(it.id, it.bookId, it.positionMs, it.note, it.deleted, it.updatedAt) },
                         ),
                     )
+                Resume.clockOffset(resp.serverTime, sentAt, System.currentTimeMillis())?.let { prefs.clockOffset = it }
                 dao.applyServer(resp.progress, resp.bookmarks)
                 prefs.lastSync = System.currentTimeMillis()
             }
@@ -190,9 +200,19 @@ class Repository(
         val old = dao.place(bookId)
         if (old != null && old.positionMs == positionMs && old.finished == finished) return
         // Never write a time older than the stored one (a clock that jumped back).
-        val now = maxOf(System.currentTimeMillis(), (old?.updatedAt ?: 0) + 1)
+        val now = maxOf(now(), (old?.updatedAt ?: 0) + 1)
         dao.upsertPlace(PlaceEntity(bookId, positionMs, finished, now, prefs.deviceName, dirty = true))
         SyncWorker.runSoon(context)
+    }
+
+    /**
+     * Called as playback starts: syncs (for at most 3 seconds, so offline
+     * play starts at once) and returns where to jump if you've listened
+     * further on another device since.
+     */
+    suspend fun reconcileOnPlay(bookId: String, playerPosMs: Long): Long? {
+        if (signedIn.value) withTimeoutOrNull(3_000) { sync() }
+        return Resume.jumpTo(dao.place(bookId), playerPosMs, prefs.deviceName)
     }
 
     suspend fun setFinished(book: BookEntity, finished: Boolean) {
@@ -201,12 +221,12 @@ class Repository(
     }
 
     suspend fun addBookmark(bookId: String, positionMs: Long, note: String) {
-        dao.upsertBookmark(BookmarkEntity(UUID.randomUUID().toString(), bookId, positionMs, note, false, System.currentTimeMillis(), true))
+        dao.upsertBookmark(BookmarkEntity(UUID.randomUUID().toString(), bookId, positionMs, note, false, now(), true))
         SyncWorker.runSoon(context)
     }
 
     suspend fun deleteBookmark(b: BookmarkEntity) {
-        dao.upsertBookmark(b.copy(deleted = true, updatedAt = maxOf(System.currentTimeMillis(), b.updatedAt + 1), dirty = true))
+        dao.upsertBookmark(b.copy(deleted = true, updatedAt = maxOf(now(), b.updatedAt + 1), dirty = true))
         SyncWorker.runSoon(context)
     }
 

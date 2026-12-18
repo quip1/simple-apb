@@ -16,6 +16,7 @@ import org.simpleapb.app.data.BookmarkEntity
 import org.simpleapb.app.data.LibraryItem
 import org.simpleapb.app.data.Merge
 import org.simpleapb.app.data.PlaceEntity
+import org.simpleapb.app.data.Resume
 import org.simpleapb.app.data.Sorting
 import org.simpleapb.app.data.Timeline
 import org.simpleapb.app.data.indexAt
@@ -130,5 +131,34 @@ class LogicTest {
         assertEquals("3", Sorting.formatIndex(3.0))
         assertEquals("2.5", Sorting.formatIndex(2.5))
         assertNull(Sorting.formatIndex(null))
+    }
+}
+
+class ResumeTest {
+    private fun place(pos: Long, device: String, finished: Boolean = false) = PlaceEntity("b", pos, finished, 100, device, false)
+
+    @Test fun jumpsToANewerPlaceFromAnotherDevice() {
+        assertEquals(600_000L, Resume.jumpTo(place(600_000, "tablet"), 60_000, "phone"))
+    }
+
+    @Test fun neverJumpsForItsOwnPlace() {
+        // Includes a deliberate rewind made on this phone.
+        assertNull(Resume.jumpTo(place(10_000, "phone"), 500_000, "phone"))
+    }
+
+    @Test fun ignoresTinyDifferencesAndMissingPlaces() {
+        assertNull(Resume.jumpTo(place(61_000, "tablet"), 60_000, "phone"))
+        assertNull(Resume.jumpTo(null, 60_000, "phone"))
+    }
+
+    @Test fun doesNotJumpToTheEndOfABookFinishedElsewhere() {
+        assertNull(Resume.jumpTo(place(999_999, "tablet", finished = true), 60_000, "phone"))
+    }
+
+    @Test fun clockOffset() {
+        // Server is 5 minutes ahead; 200 ms round trip.
+        assertEquals(300_000L, Resume.clockOffset(1_000_300_100, 1_000_000_000, 1_000_000_200))
+        assertNull(Resume.clockOffset(1, 0, 10_000)) // too slow to trust
+        assertNull(Resume.clockOffset(0, 0, 10))
     }
 }

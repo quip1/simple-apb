@@ -44,6 +44,11 @@ class Prefs(context: Context) {
         get() = sp.getString("library_sort", Sorting.AUTHOR) ?: Sorting.AUTHOR
         set(v) = sp.edit { putString("library_sort", v) }
 
+    /** Server clock minus this phone's clock, from the last sync. */
+    var clockOffset: Long
+        get() = sp.getLong("clock_offset", 0)
+        set(v) = sp.edit { putLong("clock_offset", v) }
+
     var speed: Float
         get() = sp.getFloat("speed", 1f)
         set(v) = sp.edit { putFloat("speed", v) }

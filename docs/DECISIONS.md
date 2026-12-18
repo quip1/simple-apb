@@ -62,6 +62,22 @@ OpenAPI; `docs/API.md` is the contract. Four long-lived objects live on `App`. R
 the screens, so the library, places and downloads all work offline. Dropped from 0.6: Android Auto, widget,
 audio effects, QR sign-in, UnifiedPush, multiple accounts, flavours, in-app updates.
 
+## ADR-0068 — Guarding the place when playback starts and seeks
+
+Three ways a place could still be lost or jump, found by reviewing 0.7 against 0.6's worst complaint:
+
+- **Resuming on a stale phone.** If you listened on another device and then pressed play here before this
+  phone had synced, the player started from this phone's older place and, ten seconds later, saved over the
+  newer one. Now the player never saves at the moment playback starts; it first syncs (for at most 3 seconds,
+  so offline play isn't held up) and, if the newest place was made on another device, jumps there
+  (`data/Resume.kt`, `PlaybackService.reconcile`). This only happens when you press play, never to a paused
+  player, so nothing moves on its own (0.6's "follow" did, ADR-0051).
+- **Inexact seeking.** Variable-bitrate MP3s without a seek table make ExoPlayer estimate seek positions, which
+  can be minutes off in a long file, and the wrong spot would then be saved. MP3s are now index-seeked (exact,
+  slightly slower on the first long seek).
+- **A phone clock that's wrong.** Each sync measures the server's clock against the middle of the round trip and
+  stamps places with the corrected time, so a slow clock doesn't make a phone's places lose.
+
 ## Open questions for Jacob
 
 | # | Question | Current choice |

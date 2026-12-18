@@ -49,7 +49,9 @@ One module, package `org.simpleapb.app`.
 
 ### Places
 
-The player saves the position every 10 s while playing and on pause, seek and stop, only when it has moved,
-stamped with the time the listener was there. Each save marks the row unsent; `SyncWorker` sends unsent rows,
+When playback starts, the player first syncs (up to 3 s) and jumps to the newest place if another device made
+it; it doesn't save at that moment (ADR-0068). It then saves the position every 10 s while playing and on pause,
+seek and stop, only when it has moved, stamped with the time the listener was there (on the server's clock, as
+measured at each sync). Each save marks the row unsent; `SyncWorker` sends unsent rows,
 and the server's reply is merged with the same rule. A newer save made during a sync stays unsent. Signing out,
 or being signed out by the server, keeps every unsent row for the next sign-in.
