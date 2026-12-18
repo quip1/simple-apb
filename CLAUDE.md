@@ -1,39 +1,38 @@
 # CLAUDE.md
 
-Simple APB — self-hostable audiobook platform. Owner: Jacob.
+Simple APB — a small self-hostable audiobook server (Go) and Android app. Owner: Jacob.
 
-## The brief
+## Scope
 
-The full build brief is **not committed** (it contains personal deployment
-details). The local copy is `.local/BRIEF.md` (gitignored). Read it before
-starting a phase. Scope is locked: anything not in its §2.1 is out of scope —
-log questions in `docs/DECISIONS.md` instead of building them.
+0.7 is a deliberate rebuild for reliability (docs/DECISIONS.md, ADR-0060). It supersedes the scope of the old
+build brief (`.local/BRIEF.md`). In scope: library folder scanning, metadata (tags → folder names → fill-only
+online lookup), accounts, streaming, downloads, places and bookmarks synced across devices, sorting by author /
+series order / read status. Anything else: ask, or log it under "Open questions" in `docs/DECISIONS.md`.
 
 ## Rules
 
-- Build phase by phase (brief §16). Current phase is in `CHANGELOG.md`.
-- **API first:** edit `server/openapi.yaml`, run codegen, then implement.
-  - Go: `cd server && go generate ./...`
-  - TS: `cd web && npm run gen:api`
-  - Kotlin: generated at build time by `android/core-api`
-  - Docs: `cd web && npm run gen:docs` (writes `docs/API.md`)
-- **Web app:** `cd web && npm run dev` (proxies `/api` and `/ws` to a server on :8080);
-  `npm run check` (svelte-check, no warnings), `npm run format`; `npm run build:embed` copies the
-  build into the server so `go build` embeds it.
-- **Schema:** migrations live in `server/internal/store/migrations/{sqlite,postgres}`
-  and must stay in lockstep (same file names, same tables/columns). The parity
-  test enforces it when Postgres is available.
+- Simplicity is the feature. Prefer removing code to adding options. No new dependency without a reason in
+  DECISIONS.md.
+- **The sync rule is sacred:** places and bookmarks merge by newest `updated_at`, on the server
+  (`internal/store/sync.go`) and on the phone (`data/Merge.kt`). Never add a code path that writes a place
+  another way.
+- Books are never deleted, only marked missing. A scan that finds nothing changes nothing.
+- API changes: update `docs/API.md` in the same commit, and both clients' code (`internal/api`, `data/ApiClient.kt`).
+- Library orders live in `server/internal/api/sort.go` and `android/.../data/Sorting.kt`; keep them identical.
+- Permission rules live only in `server/internal/api/access.go`.
+- Every file write in the server: `internal/fsutil` (temp → fsync → rename → fsync dir).
+- Schema: append a migration to `internal/store/migrate.go`; never edit a shipped one.
+- Every user-facing Android string goes in `res/values/strings.xml`.
 - Keep `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/API.md`, `CHANGELOG.md` current.
-  Explain non-obvious choices in `DECISIONS.md` in a short paragraph.
-- Public repo (AGPL-3.0): never commit secrets, tokens, personal hostnames,
-  or Jacob's LAN details. No instance hostname is ever a default.
-- Authorization logic lives only in `server/internal/authz`. Never in handlers.
-- Every user-facing string goes through i18n (`i18n/`).
-- Every file write in the server: temp file → fsync → rename → fsync dir.
+- Public repo (AGPL-3.0): never commit secrets, tokens, personal hostnames or Jacob's LAN details.
+
+## Commands
+
+- Server: `cd server && gofmt -l . && go vet ./... && go test ./...` (needs ffmpeg)
+- Android: `cd android && ./gradlew testDebugUnitTest assembleDebug`
 
 ## Conventions
 
-- Go: gofmt, golangci-lint, wrapped errors, no panics in handlers, `slog` without PII.
-- TS: strict, eslint + prettier. Kotlin: ktlint/detekt, ViewModel + StateFlow.
-- Conventional Commits. New source files start with the SPDX header
-  `SPDX-License-Identifier: AGPL-3.0-or-later`.
+- Go: gofmt, wrapped errors, no panics in handlers, `slog` without PII.
+- Kotlin: official style, StateFlow/Flow from Room into Compose.
+- Conventional Commits. New source files start with `SPDX-License-Identifier: AGPL-3.0-or-later`.

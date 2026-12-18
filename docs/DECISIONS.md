@@ -1,0 +1,71 @@
+# Decisions
+
+Short records of the choices behind 0.7. Decisions ADR-0001 to ADR-0059 belong to the 0.6 design and live in
+git history (tag `legacy-0.6.5`, `docs/DECISIONS.md`).
+
+## ADR-0060 — Rebuild smaller: one server, one Android app
+
+0.6 had grown to about 120,000 lines: a server supporting both SQLite and Postgres, a web app, a Windows
+app, an Android app, HLS, TOTP, email, push, social features, moderation, a metadata inbox and a self-updater.
+Most of its late bug fixes were about places that were lost or jumped, because four clients each kept and resent
+their own places with their own rules. 0.7 keeps what an audiobook server is for: a folder of books, accounts,
+streaming, downloads, places and bookmarks on every device, metadata, and a library sorted by author, series
+order and read status. Clients: Android only (the owner's choice). Everything else was removed, not ported.
+
+## ADR-0061 — One sync rule: the newest version wins
+
+A place (per user per book) and a bookmark (per id) carry `updated_at`, the time the listener was there, set
+on the device. The server and the app keep whichever version is newest, and the server lowers future times to its
+own clock so a phone whose clock runs fast can't win forever. This makes sync idempotent and order-free: a lost
+reply, a resend, an old phone coming back online or an import run twice all converge. It replaces 0.6's
+conflict prompts, event history and "earlier places"; a deliberate rewind is just a newer place. Because the
+player only saves when the position actually moved, and stamps the time of the move rather than the time of
+sending, a paused device can't overwrite a newer place (the 0.6 ADR-0054 bug can't happen).
+
+## ADR-0062 — SQLite only, one writer connection
+
+Postgres support doubled every migration and test. A home audiobook server's write load is a few rows a
+minute, so all writes go through one connection (no `database is locked`), reads through a small read-only pool,
+in WAL mode with `synchronous=FULL`. A quick integrity check runs at start-up, and the server writes a backup
+(`VACUUM INTO`) every day, keeping 7.
+
+## ADR-0063 — Device tokens without refresh
+
+0.6 used short-lived JWTs with rotating refresh tokens; a reply lost at the wrong moment signed phones out
+(ADR-0057). 0.7 hands each device one random token at sign-in and stores its SHA-256. It ends on sign-out,
+a password change (other devices) or account deletion. On Android the token is kept in app-private storage, not
+the Keystore, which removes a class of device-specific Keystore failures.
+
+## ADR-0064 — Books are matched, never deleted
+
+A book's id is random and stays with the database row. When a folder moves, the scanner matches it by its files'
+names and sizes and updates the path. When files disappear, the book is marked missing. If a scan finds no books
+at all while books are known, it changes nothing (an unmounted disk), and books whose files changed in the last
+minute wait for the next scan (a copy in progress).
+
+## ADR-0065 — Admin on the command line
+
+Accounts are created by `simpleapb user add` (or the first admin from environment variables); there is no
+sign-up, approval queue or admin web panel. The same operations exist under `/api/admin` for scripts.
+
+## ADR-0066 — Metadata is fill-only and automatic
+
+Tags win, then folder names, then an online lookup that only fills empty fields: the Audible catalog first (it
+knows series order and narrators), then Google Books. A match needs the title to agree and, when the book has an
+author, the author too; no match is better than a wrong description. Each book is looked up once
+(`simpleapb lookup --again` resets that); lookups are retried only when every provider failed to answer.
+
+## ADR-0067 — The Android app: one module, no DI framework, no codegen
+
+The API is a dozen calls, so the client is hand-written with kotlinx.serialization instead of generated from
+OpenAPI; `docs/API.md` is the contract. Four long-lived objects live on `App`. Room is the source of truth for
+the screens, so the library, places and downloads all work offline. Dropped from 0.6: Android Auto, widget,
+audio effects, QR sign-in, UnifiedPush, multiple accounts, flavours, in-app updates.
+
+## Open questions for Jacob
+
+| # | Question | Current choice |
+|---|---|---|
+| Q14 | Bring back Android Auto? (Media3 `MediaLibraryService`; moderate work) | No, until asked |
+| Q15 | The Audible catalog API is public but unofficial. Keep it as the first provider? | Yes, `SIMPLEAPB_AUDIBLE_REGION` selects the store |
+| Q13 | Keep the AGPL §7 linking exception (no app links the Cast SDK)? | Keep for now |

@@ -1,41 +1,25 @@
 # Simple APB
 
-A simple, self-hostable, local-first audiobook platform: a Go server that holds
-your library and syncs progress, plus players for Android (phone and Android
-Auto), the web and Windows.
+A small, self-hostable audiobook server and Android app. Point the server at a folder of audiobooks; listen on
+your phone, streamed or downloaded, and pick up where you left off on any device.
 
-> **Status:** in development. The server, web app and Android app are built; the Windows app,
-> the book tools and the first release are next. See `CHANGELOG.md`.
+- **Server** (`server/`): one Go binary and an SQLite file. Scans your folder, reads tags and chapters, fills
+  gaps (series order, descriptions, covers) from online catalogs, streams, and keeps everyone's places and
+  bookmarks.
+- **Android** (`android/`): library by author, series (in order) and read status; downloads for offline
+  listening; lock-screen and headset controls; sleep timer; bookmarks. Places are saved on the phone first and
+  synced when there's a connection.
 
-## Repository layout
-
-| Path | What |
-|---|---|
-| `server/` | Go server: API, sync, streaming, scanner, admin. `server/openapi.yaml` is the API source of truth. |
-| `web/` | TypeScript SPA (web player + admin panel), served by the server |
-| `desktop/` | Windows app (Tauri wrapping `web/`) |
-| `android/` | Android phone app and shared modules (Gradle) |
-| `deploy/` | Docker Compose and deployment guides |
-| `docs/` | Architecture, decisions log, API reference, self-hosting |
-| `i18n/` | Shared translation strings |
+Get started: [docs/SELF-HOSTING.md](docs/SELF-HOSTING.md). How it fits together:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). API: [docs/API.md](docs/API.md).
 
 ## Development
 
 ```bash
-# Server
-cd server && go generate ./... && go test ./...
-
-# TypeScript client
-cd web && npm ci && npm run gen:api && npm run typecheck
-
-# Kotlin client (needs JDK 21)
-cd android && ./gradlew :core-api:build
+cd server && go test ./...                     # needs ffmpeg; tests use real audio
+cd android && ./gradlew testDebugUnitTest assembleDebug   # needs JDK 21 and the Android SDK
 ```
-
-See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
 
 ## License
 
-AGPL-3.0 (`LICENSE`), with an additional permission under AGPL §7 that lets
-the Play/GitHub Android builds link the Google Cast SDK — see
-`LICENSE-EXCEPTION.md`. The F-Droid build contains no Google libraries.
+AGPL-3.0 (`LICENSE`), with the additional permission in `LICENSE-EXCEPTION.md`.

@@ -5,6 +5,32 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - Unreleased
+
+Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The 0.6 code is tagged
+`legacy-0.6.5`.
+
+### Changed
+
+- **Server:** one Go binary on SQLite (ADR-0062). Scans the library folder on start and every 30 minutes,
+  reading tags and chapters with ffprobe, then folder names, then a fill-only lookup from the Audible catalog
+  and Google Books (ADR-0066). Moved folders keep their books; vanished books are marked missing, never
+  deleted; an empty or unmounted library changes nothing; half-copied books wait (ADR-0064). Daily database
+  backups.
+- **Sync:** one endpoint and one rule — the newest place and bookmark win, on the server and the phone alike;
+  repeats and late arrivals are harmless (ADR-0061).
+- **Sign-in:** one long-lived token per device, no refresh step (ADR-0063). Accounts are managed with
+  `simpleapb user …` (ADR-0065).
+- **Android:** rebuilt as one small app: library tabs for Listening, Authors (series in order), Series and All
+  (sort by author, series, title, added, recent or read status), downloads, player with chapters, speed, sleep
+  timer and bookmarks, all working offline (ADR-0067).
+- `simpleapb import-legacy` brings accounts, passwords, places and bookmarks over from a 0.6 database.
+
+### Removed
+
+- The web app, the Windows app, Postgres, HLS, TOTP, email, push, social features and moderation, the admin
+  panel, uploads, book tools, the self-updater, Android Auto, the widget, audio effects and app flavours.
+
 ## [0.6.5] - 2026-12-04
 
 ### Added
