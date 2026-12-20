@@ -1,6 +1,6 @@
 # Architecture (0.7)
 
-Two programs: a Go server that owns the library, and an Android app that plays it, online or off.
+Three programs: a Go server that owns the library, and an Android app and a Windows app that play it, online or off.
 
 ## Server (`server/`)
 
@@ -74,3 +74,32 @@ place winning as everywhere. Playback prefers the phone folder's copy, then down
 
 Hiding is per phone: long-press → "Mark finished and hide" marks the book finished (a place, synced) and hides it
 from Home and the lists; the Hidden filter shows hidden books, where long-press unhides.
+
+## Windows (`desktop/`, ADR-0072)
+
+A Tauri 2 app: a small Rust shell (`src-tauri/`) around web code (`src/`, Preact + TypeScript) shown in
+Windows' WebView2. The web code is the app; the shell does only what a web page can't.
+
+| Path | Does |
+|---|---|
+| `src-tauri/src/lib.rs` | Commands the web code calls; window close waits for the place to be saved; checks for updates at start |
+| `src-tauri/src/store.rs` | The state file `simpleapb-0.7.json` in the app's data folder, written temp → fsync → rename; download folders |
+| `src-tauri/src/net.rs` | Carries API calls to the server (5 s to connect, 10 s of silence, 30 s in all) |
+| `src-tauri/src/downloads.rs` | `books/<id>/<index>.audio`: `.part` files resumed with range requests, size-checked, `done.json` when complete |
+| `src-tauri/src/media.rs` | The `media:` address for `<audio>` and covers: from disk if downloaded, else from the server in ≤ 4 MB ranges with the token; covers kept for offline |
+| `src/repo.ts` | Everything the screens do with data (the phone's `Repository.kt`): sign-in, library, places, sync, offline mode, downloads |
+| `src/player.ts` | One `<audio>` element over the book's files, in book time; place saving as on the phone; Windows media keys via Media Session |
+| `src/logic/merge.ts` | The sync rule, mirrored from the server |
+| `src/logic/sorting.ts` | Library orders and groups, identical to `sort.go` and `Sorting.kt` |
+| `src/logic/timeline.ts`, `resume.ts` | Book time over files; whether to jump at the start of play; server clock offset; address tidying |
+| `src/ui/` | Screens: sign-in, Home, Library (Authors / Series / All), book, player bar, settings |
+| `src/strings.ts` | Every word the app shows |
+
+Places follow the phone's rules exactly ("Places" above): no save as playback starts, a sync of up to 3 s and a
+jump if another device has a newer place, then saves every 10 s and on pause, seek, end and closing the window.
+Moving from one file to the next is never saved as a place by itself. Offline mode is the phone's (above),
+without the phone folder: offline, the library shows downloaded books. Hidden books are per computer.
+Right-click on a book is the phone's long-press menu.
+
+Updates: the app checks `latest.json` on the newest GitHub release at start and offers the update in Settings;
+the installer is signed with the updater key from 0.6, so 0.6 installs update themselves too.

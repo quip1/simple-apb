@@ -47,7 +47,7 @@ Every account sees every book. Each book carries the caller's place:
  "progress": {"book_id": "…", "position_ms": 120000, "finished": false, "updated_at": 0, "device": "Pixel 9"}}
 ```
 
-Orders (the Android app applies the same ones offline):
+Orders (the Android and Windows apps apply the same ones offline):
 
 - `author`: author's last name, then each series in order (stand-alone books by title among them), then title. Default.
 - `series`: series by name, books in series order; books outside a series last.

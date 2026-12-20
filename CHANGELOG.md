@@ -12,7 +12,11 @@ All notable changes to this project are documented here. The format follows
   go to the server when you tap Resync (ADR-0071).
 - **Audiobook folder on the phone** (Settings): its books join the library. A copy of a server book shares that
   book's place; other books keep theirs on the phone.
-- **Mark finished and hide**: long-press any book. Hidden books leave Home and the lists; the Hidden filter
+- **Windows app** (ADR-0072): library (Home, Authors, Series, All), player with chapters, speed, sleep timer,
+  bookmarks and Windows media keys, downloads, and the same offline mode as the phone (automatic when the server
+  doesn't answer, resync when you choose). Places sync with the phone by the same rule. Installed per user from
+  `simple-apb-windows-X.Y.Z-setup.exe`; it updates itself, and 0.6's Windows app updates to it.
+- **Mark finished and hide**: long-press any book (right-click on Windows). Hidden books leave Home and the lists; the Hidden filter
   shows them, and long-press unhides.
 
 ## [0.7.0] - 2026-12-18

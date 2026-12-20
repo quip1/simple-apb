@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # A release. Pushing a tag vX.Y.Z, or publishing a release with a new tag
-# vX.Y.Z on GitHub's Releases page (after setting versionName/versionCode in
-# android/app/build.gradle.kts and dating "## [X.Y.Z]" in CHANGELOG.md)
-# builds and publishes:
+# vX.Y.Z on GitHub's Releases page (after setting the version in
+# android/app/build.gradle.kts, desktop/package.json,
+# desktop/src-tauri/tauri.conf.json and desktop/src-tauri/Cargo.toml, and
+# dating "## [X.Y.Z]" in CHANGELOG.md) builds and publishes:
 #   - the server image ghcr.io/<owner>/simple-apb-server:X.Y.Z (and X.Y, latest)
 #   - the signed Android APK, simple-apb-android-X.Y.Z.apk
-#   - a GitHub release with the APK and the changelog section
+#   - the Windows installer, simple-apb-windows-X.Y.Z-setup.exe, with its
+#     updater signature and latest.json (the Windows app's update check)
+#   - a GitHub release with those files and the changelog section
 # 0.6's apps and server look for exactly these names to offer an update.
 name: Release
 
@@ -29,6 +32,10 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           grep -q "versionName = \"$v\"" android/app/build.gradle.kts || { echo "::error::android versionName isn't $v"; exit 1; }
+          for f in desktop/package.json desktop/src-tauri/tauri.conf.json; do
+            [ "$(jq -r .version "$f")" = "$v" ] || { echo "::error::$f version isn't $v"; exit 1; }
+          done
+          grep -q "^version = \"$v\"" desktop/src-tauri/Cargo.toml || { echo "::error::desktop Cargo.toml version isn't $v"; exit 1; }
           grep -Eq "^## \[$v\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md || { echo "::error::CHANGELOG.md has no dated ## [$v] section"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if [[ "$v" == *-* ]]; then echo "prerelease=true"; else echo "prerelease=false"; fi >> "$GITHUB_OUTPUT"
@@ -126,17 +133,67 @@ jobs:
           path: ${{ runner.temp }}/out/*
           if-no-files-found: error
 
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+        working-directory: desktop
+      # Signed with 0.6's updater key (its public half is in tauri.conf.json):
+      # the app, and 0.6's, install an update only if it carries this signature.
+      - name: Installer
+        shell: bash
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: installed Windows apps won't be offered this release."
+            npx tauri build
+          fi
+      - name: Name the file, and latest.json for the updater
+        shell: bash
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          exe="simple-apb-windows-$v-setup.exe"
+          nsis=desktop/src-tauri/target/release/bundle/nsis
+          mkdir -p out
+          cp $nsis/*-setup.exe "out/$exe"
+          sig=$(ls $nsis/*-setup.exe.sig 2>/dev/null | head -n 1)
+          if [ -n "$sig" ]; then
+            cp "$sig" "out/$exe.sig"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$exe"
+            jq -n --arg v "$v" --arg sig "$(cat "$sig")" --arg url "$url" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              '{version: $v, pub_date: $date, platforms: {"windows-x86_64": {signature: $sig, url: $url}}}' > out/latest.json
+            cat out/latest.json
+          fi
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
   publish:
-    needs: [version, server-image, android]
+    needs: [version, server-image, android, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
+      # Only the app files: other artifacts (such as a Docker build record) aren't release files.
       - uses: actions/download-artifact@v5
         with:
-          name: android
+          pattern: "{android,windows}"
           path: dist
+          merge-multiple: true
       - name: Release notes from the changelog
         run: |
           v="${{ needs.version.outputs.version }}"
@@ -148,6 +205,8 @@ jobs:
             echo "**Server:** \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/simple-apb-server:$v\`. From 0.6: Admin → Updates → Update now (docs/SELF-HOSTING.md, \"Coming from 0.6\")."
             echo
             echo "**Android:** \`simple-apb-android-$v.apk\`. The 0.6 app offers it by itself."
+            echo
+            echo "**Windows:** \`simple-apb-windows-$v-setup.exe\`. Installed apps (0.6 too) offer the update by themselves."
           } >> notes.md
       - name: Publish the release
         env:

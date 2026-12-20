@@ -8,8 +8,9 @@ LIBRARY=/path/to/audiobooks docker compose -f deploy/docker-compose.yml up -d --
 docker compose -f deploy/docker-compose.yml exec simpleapb simpleapb user add YOURNAME --admin
 ```
 
-Then install the Android app and sign in with `http://<this machine>:8080`. To reach it from outside your
-network, put it behind a reverse proxy with HTTPS.
+Then install the Android app (`simple-apb-android-X.Y.Z.apk`) or the Windows app
+(`simple-apb-windows-X.Y.Z-setup.exe`), both on the releases page, and sign in with `http://<this machine>:8080`.
+To reach it from outside your network, put it behind a reverse proxy with HTTPS.
 
 The library is mounted read-only. The database, extracted covers and daily backups are in the Docker volume
 `deploy_data`; copy a backup out with `docker compose -f deploy/docker-compose.yml cp

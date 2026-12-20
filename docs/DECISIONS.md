@@ -140,6 +140,31 @@ Asked for by Jacob: a way to use the app with no server, and to put finished boo
 - Known limit: lengths of phone-only multi-file MP3 books come from Android's reader, which can guess for VBR files
   without a header (ADR-0069); a matched copy is checked against the server's exact length instead.
 
+## ADR-0072 — A Windows app again, small
+
+Asked for by Jacob: a supported Windows listening app with downloads and offline mode, like the phone. It
+supersedes ADR-0060's "one Android app" for clients; it doesn't bring back anything else 0.6's desktop app did.
+
+- **Tauri 2, as in 0.6.** Same identifier (`org.simpleapb.desktop`), product name, per-user NSIS installer and
+  updater key, so a 0.6 Windows install updates itself to it through `latest.json` on the newest release.
+- **The Rust side is a shell, not the app.** It keeps one state file (written temp → fsync → rename), carries
+  API calls (no cross-origin access for the web view), downloads books (`.part` files resumed with range
+  requests, kept only at the exact size the server gives), and serves audio and covers on a `media:` address:
+  from disk when downloaded, else from the server in ≤ 4 MB pieces with the device token, never in offline mode.
+- **The app is the web code** (`desktop/src`), and its rules are the phone's, ported and tested with the same
+  cases: the merge (`logic/merge.ts`, the sync rule), the orders (`logic/sorting.ts`, identical to `sort.go`
+  and `Sorting.kt`), book time over files (`logic/timeline.ts`) and the start-of-play rules (`logic/resume.ts`,
+  ADR-0068/0069). Playback is the web view's `<audio>`, one file at a time, positions always in book time.
+- **Offline mode works as on the phone** (ADR-0071): the switch, or by itself when a call fails and the health
+  check doesn't answer within 5 s; resync is the user's. API calls give up after 5 s to connect or 10 s of
+  silence, so a hung server counts too. There's no local-folder reading: offline means downloaded books.
+- **Hidden** is per computer, like per phone.
+- **New dependencies, each for one job:** `tauri` + `tauri-build` (the shell), `tauri-plugin-updater` (0.6
+  installs update themselves), `tauri-plugin-single-instance` (one window, one player), `reqwest` + `tokio` +
+  `futures-util` (HTTP and downloads), `serde`/`serde_json`; on the web side `preact` (screens, 4 kB) and
+  `@tauri-apps/api` (calling the shell); for building and testing `vite`, `typescript`, `vitest`,
+  `@tauri-apps/cli`. No UI kit, no state library, no router.
+
 ## Open questions for Jacob
 
 | # | Question | Current choice |

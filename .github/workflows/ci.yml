@@ -49,3 +49,47 @@ jobs:
         with:
           name: simpleapb-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+  desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: WebKitGTK (to build the shell on Linux)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo fmt --check
+        working-directory: desktop/src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: desktop/src-tauri
+      - run: cargo test
+        working-directory: desktop/src-tauri
+
+  # The Windows installer itself, unsigned for the updater: a build to try before a release.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npx tauri build
+      - uses: actions/upload-artifact@v5
+        with:
+          name: simpleapb-windows-setup
+          path: desktop/src-tauri/target/release/bundle/nsis/*-setup.exe

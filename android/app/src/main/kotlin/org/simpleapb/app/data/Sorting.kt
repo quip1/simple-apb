@@ -36,7 +36,8 @@ data class Group(val title: String, val items: List<LibraryItem>)
 
 /**
  * The library's orders. They match the server's (server/internal/api/sort.go)
- * so the list looks the same online and offline.
+ * and the Windows app's (desktop/src/logic/sorting.ts), so the list looks the
+ * same online and offline.
  */
 object Sorting {
     const val AUTHOR = "author"

@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// Sort orders for GET /api/books. The Android app applies the same rules to
-// its offline copy (android/.../data/Sorting.kt); keep them in step.
+// Sort orders for GET /api/books. The apps apply the same rules to their
+// offline copies (android/.../data/Sorting.kt, desktop/src/logic/sorting.ts);
+// keep the three in step.
 const (
 	SortAuthor = "author" // by author's last name, then each series in order, then title
 	SortSeries = "series" // series by name, books in series order; books outside a series last
