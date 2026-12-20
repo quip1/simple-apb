@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
 ### Added
 
 - **Offline mode** (Android): a switch in Settings, and automatic when the server doesn't answer for 5 seconds.
