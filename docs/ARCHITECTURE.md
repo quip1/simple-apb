@@ -37,7 +37,9 @@ One module, package `org.simpleapb.app`.
 | Path | Does |
 |---|---|
 | `data/Repository.kt` | Everything the screens do with data. Writes go to Room first, then a sync is scheduled |
-| `data/Db.kt` | Room: books (with files/chapters as JSON), places, bookmarks, downloads |
+| `data/Db.kt` | Room: books (with files/chapters as JSON), places, bookmarks, downloads, phone-folder books, hidden books |
+| `data/LocalBooks.kt` | The phone folder's rules: files → books and names (as the server's scanner), matching a copy to a server book |
+| `data/LocalLibrary.kt` | Reads the phone's audiobook folder (Storage Access Framework, read-only), tags and lengths, covers |
 | `data/Merge.kt` | The sync rule (newest `updatedAt` wins), mirrored from the server |
 | `data/Sorting.kt` | Library orders and groups, mirrored from `server/internal/api/sort.go` |
 | `data/ApiClient.kt` | OkHttp + kotlinx.serialization; `AuthInterceptor` adds the token to requests to the server only |
@@ -55,3 +57,20 @@ seek and stop, only when it has moved, stamped with the time the listener was th
 measured at each sync). Each save marks the row unsent; `SyncWorker` sends unsent rows,
 and the server's reply is merged with the same rule. A newer save made during a sync stays unsent. Signing out,
 or being signed out by the server, keeps every unsent row for the next sign-in.
+
+### Offline mode (ADR-0071)
+
+Chosen in Settings, or entered by itself when a server call fails and the server then doesn't answer its health
+check within 5 s. In offline mode no call reaches the server: places and bookmarks are saved as always (unsent,
+stamped with the time you were there), sync and downloads wait, and the library shows only what plays here:
+downloaded books and books in the phone's audiobook folder. It lasts until the user resyncs (banner or Settings):
+refresh the library, match the phone folder's books to it, then sync; the server keeps the newest of each place.
+In automatic offline mode the app looks every 30 s whether the server answers, to offer the resync.
+
+A book in the phone folder that is a copy of a server book (same title, same author, length within 3%) shares
+the server book's id, so its place is that book's place. Others get a `local-…` id; their places stay on the
+phone and are never sent. If a later match is found, its place and bookmarks move to the server id, the newer
+place winning as everywhere. Playback prefers the phone folder's copy, then downloads, then the server.
+
+Hiding is per phone: long-press → "Mark finished and hide" marks the book finished (a place, synced) and hides it
+from Home and the lists; the Hidden filter shows hidden books, where long-press unhides.

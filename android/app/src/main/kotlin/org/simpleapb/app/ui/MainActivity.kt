@@ -42,10 +42,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val repo = App.instance.repo
-        if (repo.signedIn.value) {
-            lifecycleScope.launch { repo.refreshLibrary() }
-            SyncWorker.runNow(this)
+        lifecycleScope.launch {
+            repo.local.scan() // the phone folder works without an account
+            if (repo.signedIn.value && !repo.offline.value && repo.refreshLibrary().isSuccess) repo.local.rematch()
         }
+        if (repo.signedIn.value && !repo.offline.value) SyncWorker.runNow(this)
     }
 }
 

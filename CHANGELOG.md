@@ -5,6 +5,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Offline mode** (Android): a switch in Settings, and automatic when the server doesn't answer for 5 seconds.
+  Plays downloaded books and books in a folder on the phone; places are saved with the time you were there and
+  go to the server when you tap Resync (ADR-0071).
+- **Audiobook folder on the phone** (Settings): its books join the library. A copy of a server book shares that
+  book's place; other books keep theirs on the phone.
+- **Mark finished and hide**: long-press any book. Hidden books leave Home and the lists; the Hidden filter
+  shows them, and long-press unhides.
+
 ## [0.7.0] - 2026-12-18
 
 Simple APB rebuilt from the ground up to be small and dependable (ADR-0060). The 0.6 code is release

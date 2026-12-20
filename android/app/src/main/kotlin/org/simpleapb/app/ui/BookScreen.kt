@@ -27,11 +27,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.simpleapb.app.App
 import org.simpleapb.app.R
+import org.simpleapb.app.data.LocalBooks
 import org.simpleapb.app.data.indexAt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,7 +60,11 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
     val download by repo.dao.downloadFlow(id).collectAsState(initial = null)
     val bookmarks by repo.dao.bookmarks(id).collectAsState(initial = emptyList())
     val now by app.player.state.collectAsState()
-    LaunchedEffect(id) { repo.loadBook(id) }
+    val offline by repo.offline.collectAsState()
+    val onPhone by produceState(false, id) { value = repo.dao.localBook(id) != null }
+    val snack = remember { SnackbarHostState() }
+    val cantPlay = stringResource(R.string.cant_play_offline)
+    LaunchedEffect(id) { if (!LocalBooks.isLocal(id)) repo.loadBook(id) }
 
     Scaffold(
         topBar = {
@@ -66,6 +74,7 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
             )
         },
         bottomBar = { MiniPlayer(onOpen = openPlayer) },
+        snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         val b = book ?: return@Scaffold
         val chapters = remember(b.chaptersJson) { b.chapters }
@@ -73,8 +82,9 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
         val current = chapters.indexAt(position)
 
         fun playAt(ms: Long) {
-            app.player.play(b, ms)
-            openPlayer()
+            scope.launch {
+                if (app.player.play(b, ms)) openPlayer() else snack.showSnackbar(cantPlay)
+            }
         }
 
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
@@ -94,7 +104,11 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
                             )
                         }
                     }
-                    if (!b.present) Text(stringResource(R.string.book_unavailable), color = MaterialTheme.colorScheme.error)
+                    if (onPhone) {
+                        Text(stringResource(R.string.on_this_phone), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    } else if (!b.present) {
+                        Text(stringResource(R.string.book_unavailable), color = MaterialTheme.colorScheme.error)
+                    }
                     val p = place
                     val playLabel =
                         when {
@@ -105,7 +119,7 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(
                             onClick = { playAt(if (p?.finished == true) 0 else p?.positionMs ?: 0) },
-                            enabled = b.files.isNotEmpty(),
+                            enabled = b.files.isNotEmpty() || onPhone,
                         ) {
                             Icon(Icons.Filled.PlayArrow, null)
                             Text(stringResource(playLabel))
@@ -113,13 +127,14 @@ fun BookScreen(id: String, back: () -> Unit, openPlayer: () -> Unit) {
                         val state = download?.state
                         val done = download?.bytesDone ?: 0L
                         val total = download?.bytesTotal ?: 0L
-                        when (state) {
-                            null, "failed" ->
-                                OutlinedButton(onClick = { scope.launch { repo.download(id) } }, enabled = b.present) {
+                        when {
+                            LocalBooks.isLocal(id) -> {} // only on this phone: nothing to download
+                            state == null || state == "failed" ->
+                                OutlinedButton(onClick = { scope.launch { repo.download(id) } }, enabled = b.present && !offline) {
                                     Icon(Icons.Filled.Download, null)
                                     Text(stringResource(R.string.download))
                                 }
-                            "done" ->
+                            state == "done" ->
                                 OutlinedButton(onClick = { scope.launch { repo.removeDownload(id) } }) {
                                     Icon(Icons.Filled.Delete, null)
                                     Text(stringResource(R.string.remove_download))

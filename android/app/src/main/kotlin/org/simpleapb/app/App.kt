@@ -34,7 +34,8 @@ class App : Application(), SingletonImageLoader.Factory {
         http =
             OkHttpClient.Builder()
                 .addInterceptor(AuthInterceptor(prefs))
-                .connectTimeout(15, TimeUnit.SECONDS)
+                // 5 s: a server that can't be reached in that time puts the app in offline mode (ADR-0071).
+                .connectTimeout(5, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .build()
         repo = Repository(this, prefs, ApiClient(http, prefs), AppDb.open(this))

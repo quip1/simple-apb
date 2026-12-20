@@ -4,6 +4,7 @@ package org.simpleapb.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,8 +20,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,12 +75,13 @@ fun formatDuration(ms: Long): String {
 fun Cover(book: BookEntity, size: Dp, modifier: Modifier = Modifier) {
     val repo = App.instance.repo
     val local = repo.localCover(book.id)
+    val offline by repo.offline.collectAsState()
     Box(
         modifier.size(size).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Filled.Headphones, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-        if (book.hasCover || local.isFile) {
+        if (local.isFile || (book.hasCover && !offline)) {
             AsyncImage(
                 model = if (local.isFile) local else runCatching { repo.api.coverUrl(book.id) }.getOrNull(),
                 contentDescription = null,
@@ -87,13 +99,48 @@ fun seriesLabel(book: BookEntity): String? {
     return stringResource(R.string.series_number, book.series, idx)
 }
 
+/** The long-press menu of a book: mark finished and hide it, or bring a hidden one back. */
+@Composable
+fun BookMenu(item: LibraryItem, expanded: Boolean, onDismiss: () -> Unit) {
+    val repo = App.instance.repo
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (item.hidden) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.unhide)) }, onClick = {
+                repo.unhide(item.book.id)
+                onDismiss()
+            })
+        } else {
+            DropdownMenuItem(text = { Text(stringResource(R.string.finish_and_hide)) }, onClick = {
+                // Stop it first if it's playing, or the player's next save would unfinish it.
+                val player = App.instance.player
+                val playing = player.state.value.bookId == item.book.id
+                if (playing) player.stop()
+                repo.finishAndHide(item.book.id, afterStop = playing)
+                onDismiss()
+            })
+        }
+    }
+}
+
+/** Tap, and long press for the book's menu. */
+@Composable
+fun Modifier.bookClicks(onClick: () -> Unit, onLongClick: () -> Unit): Modifier {
+    val haptics = LocalHapticFeedback.current
+    return combinedClickable(onClick = onClick, onLongClick = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        onLongClick()
+    })
+}
+
 @Composable
 fun BookRow(item: LibraryItem, showAuthor: Boolean = true, onClick: () -> Unit) {
     val b = item.book
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().bookClicks(onClick) { menu = true }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        BookMenu(item, menu) { menu = false }
         Cover(b, 56.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -123,6 +170,8 @@ fun BookRow(item: LibraryItem, showAuthor: Boolean = true, onClick: () -> Unit) 
         }
         if (item.downloaded) {
             Icon(Icons.Filled.DownloadDone, stringResource(R.string.downloaded_only), Modifier.padding(start = 8.dp))
+        } else if (item.onPhone) {
+            Icon(Icons.Filled.PhoneAndroid, stringResource(R.string.on_this_phone), Modifier.padding(start = 8.dp))
         }
     }
 }

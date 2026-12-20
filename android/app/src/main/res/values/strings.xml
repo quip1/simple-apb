@@ -31,7 +31,7 @@
     <string name="also_listening">Also in progress</string>
     <string name="resume_book">Resume %1$s</string>
     <string name="book_details">Details of %1$s</string>
-    <string name="cant_play_offline">This book can\'t play right now: open it online once, or download it.</string>
+    <string name="cant_play_offline">This book can\'t play here right now: download it, or put a copy in this phone\'s audiobook folder.</string>
     <string name="tab_authors">Authors</string>
     <string name="tab_series">Series</string>
     <string name="tab_all">All</string>
@@ -114,4 +114,31 @@
     <string name="all_sent">Everything is sent.</string>
     <string name="wifi_only">Download on Wi-Fi only</string>
     <string name="version">Version %1$s</string>
+    <!-- Offline mode (ADR-0071) -->
+    <string name="offline_mode">Offline mode</string>
+    <string name="offline_mode_note">Plays downloaded books and the books in this phone\'s audiobook folder. Places are saved here with the time you were there, and go to the server only when you resync. The app also goes offline by itself when the server doesn\'t answer for 5 seconds.</string>
+    <string name="offline_mode_banner">Offline mode: places are kept on this phone. Tap to resync.</string>
+    <string name="offline_auto_banner">The server didn\'t answer, so the app is in offline mode. Places are kept on this phone until you resync.</string>
+    <string name="offline_server_back">The server is reachable again. Tap to resync.</string>
+    <string name="offline_empty">Nothing here plays offline. Download books, or choose this phone\'s audiobook folder in Settings.</string>
+    <string name="resync">Resync and go online</string>
+    <string name="resyncing">Resyncing…</string>
+    <string name="resync_failed">The server can\'t be reached; still offline. Your places are safe on this phone.</string>
+    <string name="phone_folder">Audiobook folder on this phone</string>
+    <string name="phone_folder_none">None chosen</string>
+    <string name="phone_folder_found">Books found: %1$d · copies of server books: %2$d</string>
+    <string name="phone_folder_choose">Choose folder</string>
+    <string name="phone_folder_change">Change</string>
+    <string name="phone_folder_rescan">Read again</string>
+    <string name="phone_folder_scanning">Reading…</string>
+    <string name="phone_folder_forget">Forget</string>
+    <string name="phone_folder_note">Books are read the way the server reads them (Author/Series/01 - Title). A copy of a server book shares its place; other books keep theirs on this phone. Files are only read, never changed.</string>
+    <string name="folder_scan_failed">Couldn\'t read the folder.</string>
+    <string name="on_this_phone">On this phone</string>
+
+    <!-- Hiding books -->
+    <string name="finish_and_hide">Mark finished and hide</string>
+    <string name="unhide">Unhide</string>
+    <string name="hidden_books">Hidden</string>
+    <string name="nothing_hidden">No hidden books. Long-press a book to mark it finished and hide it.</string>
 </resources>

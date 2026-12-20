@@ -120,6 +120,26 @@ setup without anyone reading anything:
 The 0.7 compose file uses a named volume for `/data` (a bind-mount folder Docker creates belongs to root, and
 the server isn't root).
 
+## ADR-0071 — Offline mode, the phone's own folder, and hiding books
+
+Asked for by Jacob: a way to use the app with no server, and to put finished books away.
+
+- **Offline mode is a state, not a guess.** On by the Settings switch, or by itself when a call fails and the
+  server's health check doesn't answer within 5 s (connect timeout lowered to 5 s to match). While on, nothing
+  goes to the server; leaving it is always the user's choice (Resync), even when the server is back, so places
+  made offline go up when the user says so. The merge rule doesn't change: the server keeps the newest place,
+  so a later place from another device still wins at resync.
+- **The phone folder** is picked with Android's folder picker (read-only access to that folder only, no storage
+  permission) and read with `DocumentsContract` and `MediaMetadataRetriever`: no new dependency. Grouping and
+  names follow the server's scanner. A copy of a server book is matched by normalised title and author with
+  lengths within 3%; an abridged copy or another edition is left unmatched rather than given the wrong place.
+  Unmatched books keep places on the phone under a `local-…` id that is never sent. Moving a place to a server
+  id on a later match keeps the newer one (the sync rule, applied on the phone).
+- **Hidden** is per phone (a Room table, not synced): hiding is about this phone's lists, and needs no server
+  or API change. The "finished" part is an ordinary place and syncs.
+- Known limit: lengths of phone-only multi-file MP3 books come from Android's reader, which can guess for VBR files
+  without a header (ADR-0069); a matched copy is checked against the server's exact length instead.
+
 ## Open questions for Jacob
 
 | # | Question | Current choice |

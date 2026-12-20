@@ -3,6 +3,7 @@
 package org.simpleapb.app.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -15,6 +16,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
 /** A book as the phone knows it. files/chapters are JSON, "" until the book's page has been loaded. */
 @Entity(tableName = "books")
@@ -73,6 +75,37 @@ data class DownloadEntity(
     val error: String = "",
 )
 
+/** One file of a book in the phone's own folder: a content:// address and its length. */
+@Serializable
+data class LocalFile(val uri: String, val durationMs: Long, val name: String)
+
+/**
+ * A book found in the audiobook folder chosen in Settings. bookId is the
+ * server book it's a copy of, or a "local-…" id of its own; places are kept
+ * under bookId either way, so a matched copy's place is the server book's.
+ */
+@Entity(tableName = "local_books")
+data class LocalBookEntity(
+    /** Its path in the folder. */
+    @PrimaryKey val key: String,
+    val bookId: String,
+    val matched: Boolean,
+    val signature: String,
+    val title: String,
+    val author: String,
+    val narrator: String,
+    val series: String,
+    val seriesIndex: Double?,
+    val durationMs: Long,
+    val filesJson: String,
+) {
+    val files: List<LocalFile> get() = json.decodeFromString(filesJson)
+}
+
+/** A book the user has hidden on this phone (finished and put away). */
+@Entity(tableName = "hidden")
+data class HiddenEntity(@PrimaryKey val bookId: String, val hiddenAt: Long)
+
 @Dao
 interface BookDao {
     @Query("SELECT * FROM books") fun books(): Flow<List<BookEntity>>
@@ -91,9 +124,10 @@ interface BookDao {
 
     @Query("SELECT * FROM places WHERE bookId = :id") suspend fun place(id: String): PlaceEntity?
 
-    @Query("SELECT * FROM places WHERE dirty = 1") suspend fun dirtyPlaces(): List<PlaceEntity>
+    // Phone-only books ("local-…") have no server copy, so their places are never sent.
+    @Query("SELECT * FROM places WHERE dirty = 1 AND bookId NOT LIKE 'local-%'") suspend fun dirtyPlaces(): List<PlaceEntity>
 
-    @Query("SELECT count(*) FROM places WHERE dirty = 1") fun dirtyPlaceCount(): Flow<Int>
+    @Query("SELECT count(*) FROM places WHERE dirty = 1 AND bookId NOT LIKE 'local-%'") fun dirtyPlaceCount(): Flow<Int>
 
     @Upsert suspend fun upsertPlace(p: PlaceEntity)
 
@@ -102,7 +136,7 @@ interface BookDao {
 
     @Query("SELECT * FROM bookmarks WHERE id = :id") suspend fun bookmark(id: String): BookmarkEntity?
 
-    @Query("SELECT * FROM bookmarks WHERE dirty = 1") suspend fun dirtyBookmarks(): List<BookmarkEntity>
+    @Query("SELECT * FROM bookmarks WHERE dirty = 1 AND bookId NOT LIKE 'local-%'") suspend fun dirtyBookmarks(): List<BookmarkEntity>
 
     @Upsert suspend fun upsertBookmark(b: BookmarkEntity)
 
@@ -115,6 +149,53 @@ interface BookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putDownload(d: DownloadEntity)
 
     @Query("DELETE FROM downloads WHERE bookId = :id") suspend fun deleteDownload(id: String)
+
+    @Query("SELECT * FROM books WHERE id NOT LIKE 'local-%'") suspend fun serverBooks(): List<BookEntity>
+
+    @Query("DELETE FROM books WHERE id = :id") suspend fun deleteBook(id: String)
+
+    /** Removes the library rows of phone-only books that are gone from the folder (or now matched). */
+    @Query("DELETE FROM books WHERE id LIKE 'local-%' AND id NOT IN (:keep)") suspend fun deleteLocalBooksExcept(keep: List<String>)
+
+    @Query("SELECT * FROM local_books") fun localBooks(): Flow<List<LocalBookEntity>>
+
+    @Query("SELECT * FROM local_books") suspend fun allLocalBooks(): List<LocalBookEntity>
+
+    @Query("SELECT * FROM local_books WHERE bookId = :id LIMIT 1") suspend fun localBook(id: String): LocalBookEntity?
+
+    @Upsert suspend fun upsertLocal(books: List<LocalBookEntity>)
+
+    @Query("DELETE FROM local_books WHERE `key` NOT IN (:keys)") suspend fun deleteLocalExcept(keys: List<String>)
+
+    @Query("DELETE FROM local_books") suspend fun clearLocalBooks()
+
+    @Query("SELECT * FROM hidden") fun hidden(): Flow<List<HiddenEntity>>
+
+    @Upsert suspend fun hide(h: HiddenEntity)
+
+    @Query("DELETE FROM hidden WHERE bookId = :id") suspend fun unhide(id: String)
+
+    @Query("DELETE FROM places WHERE bookId = :id") suspend fun deletePlace(id: String)
+
+    @Query("SELECT * FROM bookmarks WHERE bookId = :id") suspend fun allBookmarks(id: String): List<BookmarkEntity>
+
+    /**
+     * A phone-only book turned out to be a copy of a server book: its place
+     * and bookmarks move to the server book's id. The newer place wins, as
+     * everywhere (Merge); a moved one is marked unsent so the next resync
+     * gives it to the server, which applies the same rule.
+     */
+    @Transaction
+    suspend fun moveLocalData(from: String, to: String) {
+        place(from)?.let { p ->
+            val there = place(to)
+            if (there == null || p.updatedAt > there.updatedAt) upsertPlace(p.copy(bookId = to, dirty = true))
+            deletePlace(from)
+        }
+        for (b in allBookmarks(from)) {
+            upsertBookmark(b.copy(bookId = to, dirty = true))
+        }
+    }
 
     @Query("DELETE FROM places") suspend fun clearPlaces()
 
@@ -137,9 +218,14 @@ interface BookDao {
 }
 
 @Database(
-    entities = [BookEntity::class, PlaceEntity::class, BookmarkEntity::class, DownloadEntity::class],
-    version = 1,
+    entities = [
+        BookEntity::class, PlaceEntity::class, BookmarkEntity::class, DownloadEntity::class,
+        LocalBookEntity::class, HiddenEntity::class,
+    ],
+    version = 2,
     exportSchema = true,
+    // Version 2 only adds tables, which Room migrates by itself. Never edit a shipped version's schema.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): BookDao

@@ -10,7 +10,14 @@ data class LibraryItem(
     val book: BookEntity,
     val place: PlaceEntity?,
     val download: DownloadEntity?,
+    /** A copy is in the audiobook folder on this phone. */
+    val onPhone: Boolean = false,
+    /** Hidden on this phone (finished and put away). */
+    val hidden: Boolean = false,
 ) {
+    /** Can play with no server: downloaded, or in the phone folder. */
+    val playsOffline: Boolean get() = downloaded || onPhone
+
     val status: Status
         get() =
             when {

@@ -49,6 +49,21 @@ class Prefs(context: Context) {
         get() = sp.getLong("clock_offset", 0)
         set(v) = sp.edit { putLong("clock_offset", v) }
 
+    /** Offline mode: the app doesn't contact the server until the user resyncs. */
+    var offline: Boolean
+        get() = sp.getBoolean("offline", false)
+        set(v) = sp.edit(commit = true) { putBoolean("offline", v) }
+
+    /** Offline mode began because the server didn't answer, not because the user chose it. */
+    var offlineAuto: Boolean
+        get() = sp.getBoolean("offline_auto", false)
+        set(v) = sp.edit { putBoolean("offline_auto", v) }
+
+    /** The audiobook folder on this phone (a content:// tree address), if one was chosen. */
+    var localFolder: String?
+        get() = sp.getString("local_folder", null)
+        set(v) = sp.edit { putString("local_folder", v) }
+
     var speed: Float
         get() = sp.getFloat("speed", 1f)
         set(v) = sp.edit { putFloat("speed", v) }

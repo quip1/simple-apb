@@ -2,7 +2,6 @@
 
 package org.simpleapb.app.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +33,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -45,6 +47,7 @@ import kotlinx.coroutines.launch
 import org.simpleapb.app.App
 import org.simpleapb.app.R
 import org.simpleapb.app.data.LibraryItem
+import org.simpleapb.app.data.LocalBooks
 
 /**
  * The front page: the books you're in the middle of, one tap from playing.
@@ -61,14 +64,10 @@ fun HomeTab(listening: List<LibraryItem>, empty: String, openBook: (String) -> U
     fun resume(item: LibraryItem) {
         scope.launch {
             val repo = App.instance.repo
-            val book = repo.loadBook(item.book.id).getOrNull() ?: repo.dao.book(item.book.id) ?: return@launch
-            if (book.files.isEmpty()) {
-                snack.showSnackbar(cantPlay)
-                return@launch
-            }
+            val online = !repo.offline.value && !LocalBooks.isLocal(item.book.id)
+            val book = (if (online) repo.loadBook(item.book.id).getOrNull() else null) ?: repo.dao.book(item.book.id) ?: return@launch
             val place = repo.dao.place(book.id)
-            App.instance.player.play(book, place?.positionMs ?: 0)
-            openPlayer()
+            if (App.instance.player.play(book, place?.positionMs ?: 0)) openPlayer() else snack.showSnackbar(cantPlay)
         }
     }
 
@@ -108,7 +107,9 @@ private fun Heading(text: String) {
 private fun ContinueCard(item: LibraryItem, onResume: () -> Unit, onDetails: () -> Unit) {
     val b = item.book
     val left = b.durationMs - (item.place?.positionMs ?: 0)
-    Card(Modifier.fillMaxWidth().clickable(onClick = onDetails)) {
+    var menu by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth().bookClicks(onDetails) { menu = true }) {
+        BookMenu(item, menu) { menu = false }
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(b, 120.dp)
             Spacer(Modifier.width(16.dp))
@@ -131,7 +132,9 @@ private fun ContinueCard(item: LibraryItem, onResume: () -> Unit, onDetails: () 
 private fun CoverTile(item: LibraryItem, onResume: () -> Unit, onDetails: () -> Unit) {
     val b = item.book
     val resumeLabel = stringResource(R.string.resume_book, b.title)
-    Column(Modifier.clickable(onClickLabel = resumeLabel, onClick = onResume)) {
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.bookClicks(onResume) { menu = true }) {
+        BookMenu(item, menu) { menu = false }
         Box {
             Cover(b, 112.dp, Modifier.fillMaxWidth().aspectRatio(1f))
             FilledIconButton(

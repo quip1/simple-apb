@@ -34,6 +34,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val app = App.instance
         val repo = app.repo
         val dao = repo.dao
+        if (repo.offline.value) return Result.retry() // offline mode: carries on after a resync
         val book = repo.loadBook(id).getOrNull() ?: dao.book(id)
         if (book == null || book.files.isEmpty()) {
             return if (runAttemptCount < 5) Result.retry() else fail(id, "book details unavailable")

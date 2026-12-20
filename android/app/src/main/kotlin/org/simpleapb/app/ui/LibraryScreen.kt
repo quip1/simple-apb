@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -23,12 +24,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.simpleapb.app.App
 import org.simpleapb.app.R
@@ -71,6 +76,30 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val all by repo.library.collectAsState(initial = null)
     val connection by repo.connection.collectAsState()
+    val offline by repo.offline.collectAsState()
+    val serverBack by repo.serverBack.collectAsState()
+    var showHidden by rememberSaveable { mutableStateOf(false) }
+    var resyncing by remember { mutableStateOf(false) }
+    val resyncFailed = stringResource(R.string.resync_failed)
+    val snack = remember { SnackbarHostState() }
+
+    fun resync() {
+        if (resyncing) return
+        resyncing = true
+        scope.launch {
+            if (repo.resync().isFailure) snack.showSnackbar(resyncFailed)
+            resyncing = false
+        }
+    }
+
+    // In automatic offline mode, look every 30 s whether the server is back,
+    // to offer a resync. Looking sends nothing; only the user's resync does.
+    LaunchedEffect(offline) {
+        while (offline) {
+            repo.checkServerBack()
+            delay(30_000)
+        }
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var downloadedOnly by rememberSaveable { mutableStateOf(false) }
     var sort by remember { mutableStateOf(repo.prefs.librarySort) }
@@ -87,12 +116,16 @@ fun LibraryScreen(
             )
         },
         bottomBar = { MiniPlayer(onOpen = openPlayer) },
+        snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            when (connection) {
-                Connection.OFFLINE -> Banner(stringResource(R.string.offline_banner))
-                Connection.SIGNED_OUT -> Banner(stringResource(R.string.signed_out_banner), onClick = signIn)
-                else -> {}
+            when {
+                offline && resyncing -> Banner(stringResource(R.string.resyncing))
+                offline && serverBack -> Banner(stringResource(R.string.offline_server_back), onClick = ::resync)
+                offline && repo.prefs.offlineAuto -> Banner(stringResource(R.string.offline_auto_banner))
+                offline -> Banner(stringResource(R.string.offline_mode_banner), onClick = ::resync)
+                connection == Connection.OFFLINE -> Banner(stringResource(R.string.offline_banner))
+                connection == Connection.SIGNED_OUT -> Banner(stringResource(R.string.signed_out_banner), onClick = signIn)
             }
             PrimaryTabRow(selectedTabIndex = tab) {
                 listOf(R.string.tab_home, R.string.tab_authors, R.string.tab_series, R.string.tab_all).forEachIndexed { i, label ->
@@ -104,6 +137,12 @@ fun LibraryScreen(
                     selected = downloadedOnly,
                     onClick = { downloadedOnly = !downloadedOnly },
                     label = { Text(stringResource(R.string.downloaded_only)) },
+                )
+                Box(Modifier.width(8.dp))
+                FilterChip(
+                    selected = showHidden,
+                    onClick = { showHidden = !showHidden },
+                    label = { Text(stringResource(R.string.hidden_books)) },
                 )
                 Box(Modifier.weight(1f))
                 if (tab == 3) {
@@ -134,8 +173,13 @@ fun LibraryScreen(
                 onRefresh = {
                     refreshing = true
                     scope.launch {
-                        repo.refreshLibrary()
-                        repo.sync()
+                        if (offline) {
+                            repo.local.scan() // offline: only the phone folder is read again
+                        } else {
+                            repo.local.scan()
+                            if (repo.refreshLibrary().isSuccess) repo.local.rematch()
+                            repo.sync()
+                        }
                         refreshing = false
                     }
                 },
@@ -143,11 +187,14 @@ fun LibraryScreen(
             ) {
                 val items = all
                 if (items != null) {
-                    val shown = if (downloadedOnly) items.filter { it.downloaded } else items
+                    // Hidden books only under the Hidden filter; "Downloaded" means playable without the server.
+                    val shown = items.filter { it.hidden == showHidden && (!downloadedOnly || it.playsOffline) }
                     val unknown = stringResource(R.string.unknown_author)
                     val empty =
                         stringResource(
                             when {
+                                offline && items.isEmpty() -> R.string.offline_empty
+                                showHidden && shown.isEmpty() -> R.string.nothing_hidden
                                 items.isEmpty() -> R.string.library_empty
                                 downloadedOnly && shown.isEmpty() -> R.string.nothing_downloaded
                                 else -> R.string.nothing_listening

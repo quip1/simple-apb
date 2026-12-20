@@ -99,50 +99,53 @@ class PlayerConnection(private val context: Context) {
         return c.currentMediaItem?.let { PlaybackService.bookPosition(it, c.currentPosition)?.second }
     }
 
-    /** Opens a book at startMs (book time) and plays. Downloaded files play from the phone. */
-    fun play(b: BookEntity, startMs: Long) {
-        val c = controller ?: return
+    /**
+     * Opens a book at startMs (book time) and plays. The files come from
+     * [org.simpleapb.app.data.Repository.playback]: the phone folder's copy,
+     * downloads, or the server. Returns false if the book can't play now
+     * (offline and not on the phone).
+     */
+    suspend fun play(b: BookEntity, startMs: Long): Boolean {
+        val c = controller ?: return false
         if (state.value.bookId == b.id && c.mediaItemCount > 0) {
             seekTo(startMs)
             c.play()
-            return
+            return true
         }
-        scope.launch {
-            val repo = App.instance.repo
-            val cover = repo.ensureCover(b)
-            val timeline = Timeline(b.files.map { it.durationMs })
-            val items =
-                b.files.mapIndexed { i, f ->
-                    val local = repo.playableLocalFile(b, i)
-                    val uri = local?.let { Uri.fromFile(it) } ?: Uri.parse(repo.api.fileUrl(b.id, f.index))
-                    MediaItem.Builder()
-                        .setMediaId("${b.id}/$i")
-                        .setUri(uri)
-                        .setMediaMetadata(
-                            MediaMetadata.Builder()
-                                .setTitle(b.title)
-                                .setArtist(b.author)
-                                .setAlbumTitle(b.series.ifEmpty { null })
-                                .setArtworkUri(cover?.let { Uri.fromFile(it) })
-                                .setExtras(
-                                    Bundle().apply {
-                                        putLong(PlaybackService.EXTRA_OFFSET, timeline.offsets[i])
-                                        putLong(PlaybackService.EXTRA_TOTAL, timeline.total)
-                                        putLong(PlaybackService.EXTRA_FILE, f.durationMs)
-                                    },
-                                )
-                                .build(),
-                        )
-                        .build()
-                }
-            if (items.isEmpty()) return@launch
-            val start = if (startMs >= timeline.total - 1_000) 0 else startMs
-            val (index, offset) = timeline.locate(start)
-            book = b
-            c.setMediaItems(items, index, offset)
-            c.prepare()
-            c.play()
-        }
+        val repo = App.instance.repo
+        val files = repo.playback(b) ?: return false
+        if (files.isEmpty()) return false
+        val cover = repo.ensureCover(b)
+        val timeline = Timeline(files.map { it.second })
+        val items =
+            files.mapIndexed { i, (uri, durationMs) ->
+                MediaItem.Builder()
+                    .setMediaId("${b.id}/$i")
+                    .setUri(uri)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(b.title)
+                            .setArtist(b.author)
+                            .setAlbumTitle(b.series.ifEmpty { null })
+                            .setArtworkUri(cover?.let { Uri.fromFile(it) })
+                            .setExtras(
+                                Bundle().apply {
+                                    putLong(PlaybackService.EXTRA_OFFSET, timeline.offsets[i])
+                                    putLong(PlaybackService.EXTRA_TOTAL, timeline.total)
+                                    putLong(PlaybackService.EXTRA_FILE, durationMs)
+                                },
+                            )
+                            .build(),
+                    )
+                    .build()
+            }
+        val start = if (startMs >= timeline.total - 1_000) 0 else startMs
+        val (index, offset) = timeline.locate(start)
+        book = b
+        c.setMediaItems(items, index, offset)
+        c.prepare()
+        c.play()
+        return true
     }
 
     fun toggle() {
@@ -152,8 +155,9 @@ class PlayerConnection(private val context: Context) {
 
     fun seekTo(bookMs: Long) {
         val c = controller ?: return
-        val b = book ?: return
-        val (index, offset) = Timeline(b.files.map { it.durationMs }).locate(bookMs)
+        if (c.mediaItemCount == 0) return
+        // The loaded files' own lengths: a phone-folder copy may be split differently from the server's.
+        val (index, offset) = PlaybackService.timelineOf(c).locate(bookMs)
         c.seekTo(index, offset)
     }
 

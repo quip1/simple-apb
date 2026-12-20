@@ -25,6 +25,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val repo = App.instance.repo
         if (!repo.signedIn.value) return Result.success() // waits for the next sign-in
+        if (repo.offline.value) return Result.success() // offline mode: waits for the user's resync
         return if (repo.sync().isSuccess) Result.success() else Result.retry()
     }
 
